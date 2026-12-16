@@ -7,7 +7,15 @@ if (!(Test-Path $sourceExe)) { & (Join-Path $root 'build.ps1') }
 $installDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\WinDate'
 $installedExe = Join-Path $installDir 'WinDate.exe'
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null
-$changed = !(Test-Path $installedExe) -or (Get-FileHash $sourceExe).Hash -ne (Get-FileHash $installedExe).Hash
+function Get-BinaryHash([string]$path) {
+    $stream = [IO.File]::OpenRead($path)
+    try {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { return [Convert]::ToBase64String($sha.ComputeHash($stream)) }
+        finally { $sha.Dispose() }
+    } finally { $stream.Dispose() }
+}
+$changed = !(Test-Path $installedExe) -or (Get-BinaryHash $sourceExe) -ne (Get-BinaryHash $installedExe)
 if ($changed) {
     Get-Process -Name WinDate -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $sourceExe -or $_.Path -eq $installedExe } | ForEach-Object {
         Stop-Process -Id $_.Id
@@ -28,14 +36,11 @@ if ($null -ne $run) {
         $previous = $run.GetValue('WinCalendar') -as [string]
         $legacyExe = Join-Path $sourceDir 'WinCalendar.exe'
         if ($previous -eq ('"' + $sourceExe + '" --background') -or $previous -eq ('"' + $legacyExe + '" --background') -or $previous -eq ('"' + $installedExe + '" --background')) {
-            $explorer = Join-Path ([Environment]::GetFolderPath('Windows')) 'explorer.exe'
-            $run.SetValue('WinCalendar', '"' + $explorer + '" "' + $installedExe + '"')
+            $run.SetValue('WinCalendar', '"' + $installedExe + '" --background')
         }
     } finally { $run.Dispose() }
 }
 if (!$NoLaunch) {
-    # Use the real desktop broker. Shell.Application.ShellExecute creates a child
-    # of the temporary PowerShell process and caused the taskbar icon to disappear.
-    Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList ('"' + $installedExe + '"')
+    Start-Process -FilePath $installedExe
 }
 Write-Output ('Installed: ' + $installedExe)

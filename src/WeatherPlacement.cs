@@ -41,6 +41,7 @@ namespace WinCalendar
                 int height = Math.Min(bounds.Height - 4, (int)Math.Round(WeatherWidgetRenderer.Height * scale));
                 int width = (int)Math.Round(logicalWidth * height / (double)WeatherWidgetRenderer.Height);
                 Rectangle date = independent && weather.IsEmpty ? PlaceStandalone(bounds, occupied, width, height) : Place(bounds, weather, occupied, width, height);
+                if (date.IsEmpty && independent && !weather.IsEmpty) date = PlaceStandalone(bounds, occupied, width, height);
                 if (!independent && weather.IsEmpty && CanRetain(previousPlacement) && previousPlacement.Bar == bounds && !occupied.Any(r => r.IntersectsWith(previousPlacement.DateBounds)))
                     return previousPlacement;
                 return date.IsEmpty ? null : new WeatherPlacement { Taskbar = bar, Bar = bounds, DateBounds = date, SystemWeatherVisible = !weather.IsEmpty };
@@ -75,7 +76,13 @@ namespace WinCalendar
         {
             int inset = Math.Max(8, height / 5);
             Rectangle candidate = new Rectangle(bar.Left + inset, bar.Top + (bar.Height - height) / 2, width, height);
-            return bar.Contains(candidate) && !occupied.Any(r => r.IntersectsWith(candidate)) ? candidate : Rectangle.Empty;
+            if (width <= 0 || height <= 0) return Rectangle.Empty;
+            foreach (Rectangle blocked in occupied.OrderBy(r => r.Left))
+            {
+                if (blocked.Left >= candidate.Right) break;
+                if (blocked.IntersectsWith(candidate)) candidate.X = blocked.Right + inset;
+            }
+            return bar.Contains(candidate) ? candidate : Rectangle.Empty;
         }
         internal static bool TaskbarExposed(WeatherPlacement placement)
         {

@@ -109,6 +109,18 @@ components:
 
 # Design System: WinCalendar
 
+### Flyout appearance
+
+Prepare the selected page, theme, DPI and final bounds before showing the window. Fade in the live window at its final size and position over 200 ms. Dismissal is immediate and cancels any pending animation frames. Reduced motion and High Contrast show the finished window immediately.
+
+The calendar footer offers a one-time repeat 5, 2 or 1 minute before the displayed meeting. Only show future deadlines. Confirm the local time after a click. Keep permanent timing preferences in the Reminders tab.
+
+### Meeting dismissal extension
+
+Preserve the 92px card and existing Meet button. A 12px circle at card-left−6, top−3 straddles the left edge, containing a 4px authored cross in secondary ink, accent on hover. A 6px list gutter keeps its outer half fully visible without moving the cards or their text. Its small circular hit target matches the visible circle, including the portion outside the rounded card; surrounding space cannot dismiss. Time, title and source keep their original 12px left inset. Tooltip names the action; Delete on a selected card offers keyboard access. Rounded card bounds and gaps still govern the card-body activation.
+
+Confirmation replaces the content of the existing 688×380 tool window, with 24px insets, an explicit title, selected event/date, local consequences, an optional Google RSVP checkbox, permission guidance and a separate authorization action when needed. Cancel is initially focused; the primary action says «Убрать встречу». Escape cancels, sending prevents duplicate submissions, and errors remain visible with the local-only option available. RU/EN, light/dark and 96/120/144 DPI follow existing Segoe UI and palette roles; private mode masks the meeting title. A response is never sent merely by opening the confirmation or completing sign-in. Only the selected occurrence is hidden, and organizer events cannot be cancelled by this action.
+
 ## Overview
 
 The date icon remains the product's primary surface: red weekday strip, white paper, large day number, and Segoe UI. Clicking it toggles a compact two-pane calendar: month navigation on the left, clearly separated meeting cards on the right. The approved wider layout preserves the icon's identity and restrained theme-aware surfaces while making meetings easier to scan.
@@ -120,7 +132,7 @@ Background startup keeps the native host minimized and opens neither popup nor b
 - Calendar left, meetings right, with a fine vertical divider.
 - Compact type hierarchy and distinct event time, title and source-calendar roles.
 - Settings and OAuth editing stay inside one reusable native tool window.
-- A visible breathing reminder persists until acknowledged; local snooze defers its batch.
+- A visible breathing reminder persists until acknowledged; a one-time repeat applies to the displayed meeting.
 - Meet, the next meeting, seven-day agendas and local attention preferences extend the same visual system.
 
 ## Colors
@@ -139,7 +151,7 @@ Use Segoe UI throughout. The icon's bold glyphs fit their actual contours rather
 
 The popup's natural size is 688 × 380 logical pixels at 96 DPI. This approved two-pane arrangement replaces the former tall layout. A fine divider at x=344 separates the calendar from the agenda. Both panes use 16px outer insets; the agenda starts at x=360 and is 312px wide. The seven-column, Monday-first calendar retains six week rows, now at a compact 32px pitch.
 
-Today's date and weekday sit above the calendar. Today and the month arrows share the month-heading row. The right pane has a 184px-wide Встречи heading at (360,16), a 32 × 32px calendar-symbol button at (560,16), a selected-date/count subtitle and an independently scrollable event list at (360,86), sized 312 × 278 logical pixels. The gear at (600,16) opens settings in the same footprint; the separate close button at (640,16) hides the flyout while the background host keeps running. The Day/Week toggle sits at (580,46); the next-meeting label at (24,328), sized 296 × 18px with a 12px gap below the grid and 8px extra left inset, and contextual 5/10-minute snooze actions at y=348 use the space below the month grid. Connection actions, sync status, the additional browser launch action, preferences, startup, reminder preview and Exit live behind that gear; the calendar view has no footer-control strip.
+Today's date and weekday sit above the calendar. Today and the month arrows share the month-heading row. The right pane has a 184px-wide Встречи heading at (360,16), a 32 × 32px calendar-symbol button at (560,16), a selected-date/count subtitle and an independently scrollable event list at (360,86), sized 312 × 278 logical pixels. The gear at (600,16) opens settings in the same footprint; the separate close button at (640,16) hides the flyout while the background host keeps running. The Day/Week toggle sits at (580,46); the next-meeting label at (24,328), sized 296 × 18px with a 12px gap below the grid and 8px extra left inset, and contextual 5/2/1-minute snooze actions at y=348 use the space below the month grid. Connection actions, sync status, the additional browser launch action, preferences, startup, reminder preview and Exit live behind that gear; the calendar view has no footer-control strip.
 
 Calendar, settings, preferences and OAuth editing reuse the same native window. Calendar, settings and OAuth keep the 688 × 380 logical footprint; preferences resize that HWND to a compact 720 × 460 logical pixels and restore the calendar size when leaving. A fixed title/version header and Back/Save footer surround six 113 × 32px tab buttons: General, Reminders, Sound, Payday, Calendars and Weather. The content viewport is (20,112,680,276), with two 336px columns separated by 8px where needed. General pairs general controls with manual pinned-icon guidance; Sound includes quiet hours; Calendars includes the Google connection action. The normal 100/125/150% layouts fit without body scrolling. A constrained working area retains viewport scrolling as recovery. Use 9.5pt Segoe UI body and 12pt Segoe UI Semibold section labels. Bounds, fonts and paint follow actual DPI; anchor near the date control and clamp to the monitor work area.
 
@@ -170,7 +182,7 @@ Update the icon at local midnight, after a time change, after sleep, and on repe
 
 ### Calendar popup
 
-The calendar is a reusable native Form with WS_EX_TOOLWINDOW and without WS_EX_APPWINDOW. Calendar, settings and OAuth editing share that one window handle; nested dropdowns and modal setup windows are obsolete. Outside activation or another date-icon command hides the flyout. Escape returns from settings or the editor before dismissing the calendar. Reopening the calendar returns selection and displayed month to today; an unfinished editor retains its input across hiding and reopening. The date header continues to show today while the user browses other dates.
+The calendar is a reusable native Form with WS_EX_TOOLWINDOW and without WS_EX_APPWINDOW. Calendar and OAuth editing share a window handle. Preferences use a separate owned dialog with eight tabs. Outside activation or another date-icon command hides the flyout. Escape returns from settings or the editor before dismissing the calendar. Reopening the calendar returns selection and displayed month to today; an unfinished editor retains its input across hiding and reopening. The date header continues to show today while the user browses other dates.
 
 Previous/next arrows switch months; Page Up/Page Down do the same. The grid always starts on Monday and includes muted adjacent-month dates. Today has a filled accent circle; another selected date has an accent outline. Hover adds a neutral circle, and weekends retain a distinct text color. Arrow keys move day selection; Home or the Сегодня button returns to today. Selecting a date does not change the taskbar icon.
 
@@ -251,7 +263,7 @@ Click acknowledges attention and opens the existing calendar; another click clos
 
 The 0.7.1 attention animation is macOS Dock-inspired, not an exact operating-system clone. Only the calendar vector moves, fully opaque: a 2.6-second cycle uses ballistic arcs 4t(1−t), first during phase 0–0.28, then at 42% amplitude during 0.28–0.47, then 14% during 0.47–0.59, followed by a pause. The first hop is 16/24/30 logical pixels for delicate/normal/expressive. There is no fading or disappearance. Add 28 transparent logical pixels above the active canvas (160 × 72px total), compensate the native presentation Y by the same amount, and keep the date, weekday and base 160 × 44px hit region fixed. Use 33ms animation ticks only while visible with active motion; hidden mode returns to 500ms. Reduced motion uses a static outline without headroom. Strength changes apply immediately on Save.
 
-Reminder timing offers event settings (default), five minutes before or two minutes before. Fixed modes apply locally to timed meetings even when Google popup rules are disabled; all-day events keep Google timing/time-zone semantics. Changing timing preserves pending and snoozed batches and resets the evaluation boundary so older cached deadlines do not replay retroactively. Google events and read-only scopes remain unchanged. Existing 5/10-minute local snooze and audio/quiet-hour behavior remain independent.
+Reminder timing offers event settings by default and local overrides of five, two or one minute before the event. Fixed modes apply locally to timed meetings even when Google popup rules are disabled; all-day events keep Google timing/time-zone semantics. Changing timing preserves pending and snoozed batches and resets the evaluation boundary so older cached deadlines do not replay retroactively. Google events and read-only scopes remain unchanged. Existing 5/2/1-minute local snooze and audio/quiet-hour behavior remain independent.
 
 The preferences page saves Russian/English and weather-widget mode. Language applies immediately to interface labels, dates, the widget and rebuilt pinned icon; source meeting/calendar names and OAuth input values are unchanged. The flag file remains the source of widget-mode truth. Widget mode suppresses the running-app button even when the old pin is removed or after restart. With widget off and no pin, retain the legacy bootstrap button. The app's shortcut button selects the shortcut in Explorer; the user manages the pinned app icon through Windows context menus. This concerns the pinned icon, not the notification tray. Microsoft's pin-request APIs require confirmation and differ by Windows version; this implementation does not invoke pin/unpin APIs or shell hacks. See [Microsoft taskbar pinning guidance](https://learn.microsoft.com/en-us/windows/apps/develop/windows-integration/pin-to-taskbar).
 

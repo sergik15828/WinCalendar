@@ -26,6 +26,8 @@ namespace WinCalendar
             check(TaskbarAnchor.IsOwnButtonName("Приложение WinCalendar закреплено")
                 && TaskbarAnchor.IsOwnButtonName("Thursday, 12 November — WinCalendar")
                 && TaskbarAnchor.IsOwnButtonName("WinDate - pinned")
+                && !TaskbarAnchor.IsOwnButtonName("WinCalendar - GitHub - Google Chrome")
+                && !TaskbarAnchor.IsOwnButtonName("Работа с WinCalendar — Блокнот")
                 && !TaskbarAnchor.IsOwnButtonName("OtherWinCalendarApp") && !TaskbarAnchor.IsOwnButtonName(null),
                 "Reminder anchor recognizes localized pinned-app descriptions without matching partial app names");
             string prefix = "{\"defaultReminders\":[{\"method\":\"popup\",\"minutes\":10},{\"method\":\"email\",\"minutes\":30}],\"items\":[";

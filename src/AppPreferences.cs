@@ -18,6 +18,19 @@ namespace WinCalendar
 
     internal sealed class AppPreferences
     {
+        public int FullScreenshotKey { get; set; }
+        public int AreaScreenshotKey { get; set; }
+        public bool ScrollScreenshot { get; set; }
+        public int ScrollScreenshotKey { get; set; }
+        public int QuickScreenshotKey { get; set; }
+        public bool FullScreenshot { get; set; }
+        public bool AreaScreenshot { get; set; }
+        public bool QuickScreenshot { get; set; }
+        public bool UseMacScreenshotSound { get; set; }
+        public bool ScreenshotSound { get; set; }
+        public bool LayoutCorrection { get; set; }
+        public int CorrectLayoutKey { get; set; }
+        public int UndoLayoutKey { get; set; }
         public bool PrivateMode { get; set; }
         public string Language { get; set; }
         public int ReminderTiming { get; set; }
@@ -38,32 +51,46 @@ namespace WinCalendar
         public int PulseStrength { get; set; }
         public bool ShowNextTooltip { get; set; }
         public List<string> DisabledCalendars { get; set; }
+        public List<string> DismissedMeetings { get; set; }
         public Dictionary<string, string> CalendarColors { get; set; }
         public List<CalendarChoice> Calendars { get; set; }
+        private static int DefaultScreenshotKey(int digit)
+        {
+            return (int)(System.Windows.Forms.Keys.Control | System.Windows.Forms.Keys.Shift) + (int)System.Windows.Forms.Keys.D0 + digit;
+        }
         public AppPreferences()
         {
+            CorrectLayoutKey = WinCalendar.LayoutCorrection.CorrectChord;
+            UndoLayoutKey = WinCalendar.LayoutCorrection.UndoChord;
+            ScrollScreenshot = true; ScrollScreenshotKey = DefaultScreenshotKey(7);
+            FullScreenshotKey = DefaultScreenshotKey(3); AreaScreenshotKey = DefaultScreenshotKey(4); QuickScreenshotKey = DefaultScreenshotKey(6);
+            FullScreenshot = AreaScreenshot = QuickScreenshot = ScreenshotSound = true;
             SoundEnabled = true; Volume = 100; QuietStart = 22 * 60; QuietEnd = 8 * 60;
             Language = "ru";
             WeatherEnabled = true;
             PaydayEnabled = true; PaydayFrequency = 2; PaydayFirst = 15; PaydaySecond = 1;
             PulseStrength = 1; ShowNextTooltip = true;
             DisabledCalendars = new List<string>(); CalendarColors = new Dictionary<string, string>(); Calendars = new List<CalendarChoice>();
+            DismissedMeetings = new List<string>();
         }
         internal void Normalize()
         {
+            if (CorrectLayoutKey == 0) CorrectLayoutKey = WinCalendar.LayoutCorrection.CorrectChord;
+            if (UndoLayoutKey == 0) UndoLayoutKey = WinCalendar.LayoutCorrection.UndoChord;
             Language = Language == "en" ? "en" : "ru";
             if (WeatherCity != null && !WeatherCity.Valid) WeatherCity = null;
-            ReminderTiming = Math.Max(0, Math.Min(2, ReminderTiming));
+            ReminderTiming = Math.Max(0, Math.Min(3, ReminderTiming));
             PaydayFrequency = PaydayFrequency == 1 ? 1 : 2;
             PaydayFirst = Math.Max(1, Math.Min(31, PaydayFirst)); PaydaySecond = Math.Max(1, Math.Min(31, PaydaySecond));
             Volume = Math.Max(0, Math.Min(100, Volume)); SoundStyle = Math.Max(0, Math.Min(2, SoundStyle));
             PulseStrength = Math.Max(0, Math.Min(2, PulseStrength));
             QuietStart = Math.Max(0, Math.Min(1439, QuietStart)); QuietEnd = Math.Max(0, Math.Min(1439, QuietEnd));
             if (DisabledCalendars == null) DisabledCalendars = new List<string>();
+            if (DismissedMeetings == null) DismissedMeetings = new List<string>();
             if (CalendarColors == null) CalendarColors = new Dictionary<string, string>();
             if (Calendars == null) Calendars = new List<CalendarChoice>();
         }
-        internal bool Includes(CalendarEvent item) { return !DisabledCalendars.Contains(item.CalendarId ?? ""); }
+        internal bool Includes(CalendarEvent item) { return !item.Declined && !DisabledCalendars.Contains(item.CalendarId ?? "") && !DismissedMeetings.Contains(item.DismissalKey); }
         internal bool IsQuiet(DateTime time)
         {
             int minute = time.Hour * 60 + time.Minute;

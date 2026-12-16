@@ -98,7 +98,8 @@ namespace WinCalendar
                     await SearchAsync(settings, "offline"); check(CalendarPanel.Descendants(settings).OfType<Label>().Any(l => l.Text == UiText.Get("Не удалось найти город. Повторите поиск.")), "City search displays retry guidance after a network error");
                 }
                 check(WeatherPlacement.PlaceStandalone(new Rectangle(-1920, 0, 1920, 48), new Rectangle[0], 320, 44).Left < -1500
-                    && WeatherPlacement.PlaceStandalone(new Rectangle(0, 0, 1920, 48), new[] { new Rectangle(0, 0, 500, 48) }, 320, 44).IsEmpty,
+                    && WeatherPlacement.PlaceStandalone(new Rectangle(0, 0, 1920, 48), new[] { new Rectangle(0, 0, 500, 48) }, 320, 44).Left >= 500
+                    && WeatherPlacement.PlaceStandalone(new Rectangle(0, 0, 800, 48), new[] { new Rectangle(0, 0, 500, 48) }, 320, 44).IsEmpty,
                     "Standalone widget replaces the weather area safely without overlapping taskbar buttons");
                 Rectangle previousAnchor = TaskbarAnchor.Prototype, previousHit = TaskbarAnchor.PrototypeHitArea;
                 bool previousActive = TaskbarAnchor.ReminderActive, previousMotion = TaskbarAnchor.ReminderMotion;
@@ -107,6 +108,26 @@ namespace WinCalendar
                     TaskbarAnchor.ReminderActive = TaskbarAnchor.ReminderMotion = true; int clicks = 0;
                     using (WeatherDateWindow widget = new WeatherDateWindow(() => new DateTime(2026, 11, 12), delegate { clicks++; }))
                     {
+                        DateTime failure = DateTime.UtcNow;
+                        widget.RecordPlacement(true, failure);
+                        check(!widget.PlacementUnavailable, "A temporary layout change does not flash a fallback taskbar button");
+                        widget.RecordPlacement(true, failure.AddSeconds(3));
+                        check(widget.PlacementUnavailable, "Persistent placement failure makes the host button available");
+                        widget.RecordPlacement(false, failure.AddSeconds(4));
+                        check(!widget.PlacementUnavailable, "Finding a gap again removes the fallback");
+                        TaskbarAnchor.ReminderActive = false;
+                        var sample = Sample();
+                        widget.CurrentWeather.Location = sample.Location;
+                        widget.CurrentWeather.Snapshot = sample.Snapshot;
+                        var size = new Rectangle(100, 100, 320, 44);
+                        widget.RenderAt(size);
+                        sample.Snapshot.ObservedUtc = DateTime.UtcNow.AddMinutes(-46);
+                        widget.RenderAt(size);
+                        check(widget.AccessibleName.Contains("Устарело"), "Weather repaints after 45 minutes without a network callback");
+                        sample.Snapshot.ObservedUtc = DateTime.UtcNow.AddHours(-25);
+                        widget.RenderAt(size);
+                        check(widget.AccessibleName.Contains("Нет данных") && !widget.AccessibleName.Contains("°"), "Expired temperature disappears after sleep or 24 hours");
+                        TaskbarAnchor.ReminderActive = true;
                         widget.Configure(new AppPreferences { WeatherEnabled = false }); widget.ClientSize = new Size(160, 44);
                         widget.RenderAt(new Rectangle(100, 100, 160, 44));
                         IntPtr point = new IntPtr((60 << 16) | 80);
@@ -127,8 +148,8 @@ namespace WinCalendar
                     check(popup.Visible && popup.Panel.Visible && !popup.WeatherDetails.Visible, "Closing weather with its own button does not leave it selected for the next date click");
                     popup.ShowWeather(Sample());
                     popup.WeatherDetails.Controls.OfType<Button>().Single(b => b.Text == "Выбрать город").PerformClick();
-                    check(popup.PreferencesVisible && popup.PreferencesPage.SelectedPage == 5 && !popup.WeatherDetails.Visible && popup.Handle == handle,
-                        "Weather details link directly to the city settings tab without a second window");
+                    check(popup.PreferencesVisible && popup.PreferencesPage.SelectedPage == 5 && !popup.ViewWindow.Enabled && popup.Handle == handle,
+                        "Weather details link directly to the city tab in the modal settings window");
                     popup.ShowCalendar(); check(popup.Panel.Visible && !popup.WeatherDetails.Visible && popup.Handle == handle, "Calendar remains reachable after weather settings");
                 }
                 await CaptureAsync(directory);

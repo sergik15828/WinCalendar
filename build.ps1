@@ -21,6 +21,8 @@ function Invoke-Compiler([string[]]$CompilerArguments) {
     if ($compileProcess.ExitCode -ne 0) { throw 'C# compilation failed.' }
     Remove-Item $stdout, $stderr -Force
 }
+$common += ('/resource:' + (Join-Path $root 'src\shutter.wav') + ',shutter.wav')
+$common += ('/resource:' + (Join-Path $root 'src\camera-shutter.wav') + ',camera-shutter.wav')
 $bootstrap = Join-Path $output 'WinCalendar.Build.exe'
 Invoke-Compiler ($common + $references + @('/out:' + $bootstrap) + $sources)
 Copy-Item (Join-Path $root 'WinCalendar.exe.config') ($bootstrap + '.config') -Force

@@ -39,6 +39,11 @@ namespace WinCalendar
 
         internal static string StartupCommand
         {
+            get { return "\"" + Executable + "\" --background"; }
+        }
+
+        private static string PreviousShortcutCommand
+        {
             get { return "\"" + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe") + "\" \"" + StartupShortcutPath + "\""; }
         }
 
@@ -89,7 +94,7 @@ namespace WinCalendar
                     {
                         string existing = key.GetValue("WinCalendar") as string;
                         if (String.Equals(existing, "\"" + LegacyExecutable + "\" --background", StringComparison.OrdinalIgnoreCase)
-                            || String.Equals(existing, "\"" + Executable + "\" --background", StringComparison.OrdinalIgnoreCase)
+                            || String.Equals(existing, PreviousShortcutCommand, StringComparison.OrdinalIgnoreCase)
                             || String.Equals(existing, PreviousStartupCommand, StringComparison.OrdinalIgnoreCase))
                             key.SetValue("WinCalendar", StartupCommand);
                     }
@@ -223,7 +228,7 @@ namespace WinCalendar
                     string value = key.GetValue("WinCalendar") as string;
                     return String.Equals(value, StartupCommand, StringComparison.OrdinalIgnoreCase)
                         || String.Equals(value, PreviousStartupCommand, StringComparison.OrdinalIgnoreCase)
-                        || String.Equals(value, "\"" + Executable + "\" --background", StringComparison.OrdinalIgnoreCase);
+                        || String.Equals(value, PreviousShortcutCommand, StringComparison.OrdinalIgnoreCase);
                 }
             }
             set

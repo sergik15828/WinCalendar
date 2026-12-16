@@ -35,14 +35,14 @@ namespace WinCalendar
                     check(badge.Visible && badge.AccessibleName.Contains("3 дня"), "Calendar header shows the default payday countdown to November fifteenth");
                     IntPtr handle = popup.Handle; Size calendarSize = popup.Bounds.Size;
                     popup.Panel.SettingsButton.PerformClick();
-                    check(popup.PreferencesVisible && popup.Handle == handle && popup.Bounds.Height > calendarSize.Height,
-                        "Gear opens compact tabbed preferences in the existing window");
+                    check(popup.PreferencesVisible && popup.Handle == handle && !popup.ViewWindow.Enabled && popup.PreferencesPage.FindForm().Owner == popup.ViewWindow,
+                        "Gear opens compact tabbed preferences in a separate owned window");
                     PreferencesEditor editor = popup.PreferencesPage;
-                    Rectangle footer = editor.BackButton.Bounds;
+                    Rectangle footer = editor.SaveButton.Bounds;
                     bool pagesFit = true;
-                    for (int page = 0; page < 6; page++) { editor.ShowPage(page); pagesFit &= editor.SelectedPage == page && editor.LayoutFits && editor.ScrollOffset == 0; }
-                    check(pagesFit && editor.BackButton.Bounds == footer && editor.NaturalSize.Height < 600,
-                        "Six compact preference tabs fit without scrolling and keep footer actions fixed");
+                    for (int page = 0; page < editor.PageCount; page++) { editor.ShowPage(page); pagesFit &= editor.SelectedPage == page && editor.LayoutFits && editor.ScrollOffset == 0; }
+                    check(editor.PageCount == 8 && pagesFit && editor.SaveButton.Bounds == footer && editor.NaturalSize.Height < 600,
+                        "Eight compact preference tabs fit without scrolling and keep footer actions fixed");
                     editor.ShowPage(2);
                     ComboBox chime = CalendarPanel.Descendants(editor).OfType<ComboBox>().Single(c => c.AccessibleName == "Мелодия напоминания");
                     int selection = chime.SelectedIndex;
@@ -58,13 +58,35 @@ namespace WinCalendar
                     check(!badge.Visible && !popup.PreferencesVisible && popup.Handle == handle && popup.Bounds.Size == calendarSize,
                         "Saving payday visibility applies immediately and restores the same calendar window size");
                     popup.Panel.SetPreferences(defaults); check(badge.Visible, "Payday countdown can be enabled again without restarting");
+                    popup.OpenPreferences(); editor.ShowPage(1);
+                    AppPreferences preview = null;
+                    editor.ReminderPreviewRequested += value => preview = value;
+                    var strength = CalendarPanel.Descendants(editor).OfType<ComboBox>().Single(c => c.AccessibleName == "Интенсивность пульсации");
+                    strength.SelectedIndex = 2;
+                    CalendarPanel.Descendants(editor).OfType<Button>().Single(b => b.Text == "Проверить напоминание").PerformClick();
+                    check(preview != null && preview.PulseStrength == 2 && popup.Preferences.PulseStrength == 1 && popup.PreferencesVisible && editor.SelectedPage == 1,
+                        "Preview receives the unsaved intensity while keeping the draft and current tab open");
+                    editor.ShowPage(0);
+                    CalendarPanel.Descendants(editor).OfType<ComboBox>().Single(c => c.AccessibleName == "Language / Язык").SelectedIndex = 1;
+                    editor.SaveButton.PerformClick();
+                    check(popup.DismissPage.Confirm.Text == "Hide meeting" && popup.DismissPage.Cancel.Text == "Cancel" && popup.Preferences.PulseStrength == 2,
+                        "Saving English through the real dialog translates the confirmation and preserves the draft");
+                    popup.ShowCalendarSettings();
+                    check(popup.Panel.SettingsButton.AccessibleName == UiText.Get("Настройки"), "Gear accessible name matches its action on the connection page");
+                    UiText.Language = "ru";
                 }
                 string path = Path.Combine(directory, "payday-preferences.bin");
                 try
                 {
-                    PreferenceStore store = new PreferenceStore(path); store.Save(new AppPreferences { PaydayEnabled = false, PaydayFrequency = 1, PaydayFirst = 27 });
+                    PreferenceStore store = new PreferenceStore(path);
+                    int customShortcut = (int)(Keys.Control | Keys.Shift | Keys.F10);
+                    store.Save(new AppPreferences { PaydayEnabled = false, PaydayFrequency = 1, PaydayFirst = 27,
+                        LayoutCorrection = true, CorrectLayoutKey = customShortcut });
                     AppPreferences loaded = store.Load();
                     check(!loaded.PaydayEnabled && loaded.PaydayFrequency == 1 && loaded.PaydayFirst == 27, "Payday visibility and payment dates survive preference persistence");
+                    check(!defaults.LayoutCorrection && loaded.LayoutCorrection && loaded.CorrectLayoutKey == customShortcut
+                        && loaded.UndoLayoutKey == LayoutCorrection.UndoChord && defaults.CorrectLayoutKey == LayoutCorrection.CorrectChord,
+                        "Layout correction and custom shortcuts persist alongside backward-compatible shortcut defaults");
                 }
                 finally { if (File.Exists(path)) File.Delete(path); }
                 Capture(directory);
@@ -85,11 +107,11 @@ namespace WinCalendar
                         AppPreferences options = new AppPreferences { Language = locale };
                         options.Calendars.Add(new CalendarChoice { Id = "fixture-a", Name = "Team", Color = "#2563A6" });
                         options.Calendars.Add(new CalendarChoice { Id = "fixture-b", Name = "Personal", Color = "#7950B3" });
-                        popup.PreferencesPage.BeginEdit(options); popup.PreferencesPage.SetDpi(dpi, dark); popup.ViewWindow.ClientSize = popup.PreferencesPage.NaturalSize;
-                        using (Bitmap sheet = new Bitmap(popup.PreferencesPage.Width, popup.PreferencesPage.Height * 6))
+                        popup.PreferencesPage.BeginEdit(options); popup.PreferencesPage.SetDpi(dpi, dark); popup.PreferencesPage.FindForm().ClientSize = popup.PreferencesPage.NaturalSize;
+                        using (Bitmap sheet = new Bitmap(popup.PreferencesPage.Width, popup.PreferencesPage.Height * popup.PreferencesPage.PageCount))
                         using (Graphics g = Graphics.FromImage(sheet))
                         {
-                            for (int i = 0; i < 6; i++)
+                            for (int i = 0; i < popup.PreferencesPage.PageCount; i++)
                             {
                                 popup.PreferencesPage.ShowPage(i);
                                 using (Bitmap image = popup.PreferencesPage.CaptureFrame())

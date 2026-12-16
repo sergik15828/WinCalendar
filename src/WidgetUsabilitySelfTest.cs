@@ -18,7 +18,8 @@ namespace WinCalendar
             try
             {
                 UiText.Language = "en";
-                check(!DateTaskbarWindow.HostButtonNeeded(true, false) && !DateTaskbarWindow.HostButtonNeeded(false, true) && DateTaskbarWindow.HostButtonNeeded(false, false),
+                check(!DateTaskbarWindow.HostButtonNeeded(true, false) && !DateTaskbarWindow.HostButtonNeeded(false, true) && DateTaskbarWindow.HostButtonNeeded(false, false)
+                    && DateTaskbarWindow.HostButtonNeeded(true, false, true) && !DateTaskbarWindow.HostButtonNeeded(true, true, true),
                     "Widget-only mode does not recreate an application button after unpinning; legacy unpinned mode remains reachable");
                 check(UiText.Get("Настройки") == "Settings" && DateText.WeekdayAbbreviation(new DateTime(2026, 11, 12)) == "TH"
                     && new DateTime(2026, 11, 12).ToString("MMMM", DateText.Culture) == "November", "English resources localize interface, dates and weekday icon");

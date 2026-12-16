@@ -22,6 +22,7 @@ namespace WinCalendar
         internal const int PreviewReminderCommand = 8;
         internal const int PreferencesCommand = 9;
         internal const int WeatherOnCommand = 10, WeatherOffCommand = 11;
+        internal const int ConnectionStatusCommand = 12;
         internal const string GoogleCalendarUrl = "https://calendar.google.com/calendar/";
 
         [STAThread]
@@ -72,8 +73,14 @@ namespace WinCalendar
                             else if (command == GoogleConnectCommand) PostCommand(GoogleConnectCommand, Process.GetCurrentProcess().Id);
                             else if (command == PreviewReminderCommand) PostCommand(PreviewReminderCommand, Process.GetCurrentProcess().Id);
                             else if (command == PreferencesCommand) PostCommand(PreferencesCommand, Process.GetCurrentProcess().Id);
+                            else if (command == ConnectionStatusCommand) PostCommand(ConnectionStatusCommand, Process.GetCurrentProcess().Id);
                         };
-                        Application.Run(window);
+                        using (ScreenshotShortcuts shortcuts = new ScreenshotShortcuts(window.Calendar.Preferences))
+                        {
+                            window.Calendar.Shortcuts = shortcuts;
+                            shortcuts.CaptureAssignment = window.Calendar.PreferencesPage.CaptureShortcut;
+                            Application.Run(window);
+                        }
                     }
                     finally { mutex.ReleaseMutex(); }
                 }
@@ -100,6 +107,7 @@ namespace WinCalendar
             if (argument == "--preferences") return PreferencesCommand;
             if (argument == "--weather-on") return WeatherOnCommand;
             if (argument == "--weather-off") return WeatherOffCommand;
+            if (argument == "--connection-status") return ConnectionStatusCommand;
             return -1;
         }
 

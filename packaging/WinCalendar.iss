@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.8.1"
+  #define AppVersion "0.8.2"
 #endif
 #define Payload "..\artifacts\installer-payload"
 #ifdef InstallerSmokeTest
@@ -87,10 +87,10 @@ Name: "{#StateDir}\Startup"; Filename: "{app}\WinDate.exe"; Parameters: "--backg
 Name: "{#DesktopDir}\WinCalendar"; Filename: "{app}\WinDate.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Registry]
-Root: HKCU; Subkey: "{#RunSubkey}"; ValueType: string; ValueName: "WinCalendar"; ValueData: """{win}\explorer.exe"" ""{#StateDir}\Startup.lnk"""; Tasks: startup
+Root: HKCU; Subkey: "{#RunSubkey}"; ValueType: string; ValueName: "WinCalendar"; ValueData: """{app}\WinDate.exe"" --background"; Tasks: startup
 
 [Run]
-Filename: "{win}\explorer.exe"; Parameters: """{app}\WinDate.exe"""; Description: "{cm:Launch}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\WinDate.exe"; WorkingDir: "{app}"; Description: "{cm:Launch}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 function OwnStartupCommand(Value: String): Boolean;

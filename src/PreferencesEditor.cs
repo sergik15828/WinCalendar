@@ -17,9 +17,10 @@ namespace WinCalendar
         private int selectedPage;
         private bool? theme;
         private readonly CheckedListBox calendars;
-        private readonly ComboBox color, sound, strength, language, frequency;
+        private readonly ComboBox color, sound, shutterChoice, strength, language, frequency;
         private readonly CheckBox audio, quiet, privacy, nextTip, weatherWidget, startup, paydayEnabled;
-        private readonly CheckBox ownWeather;
+        private readonly CheckBox ownWeather, fullScreenshot, areaScreenshot, quickScreenshot, scrollScreenshot, screenshotSound;
+        private readonly CheckBox layoutCorrection;
         private readonly TextBox cityQuery;
         private readonly ListBox cityResults;
         private readonly Label selectedCity, cityStatus;
@@ -27,13 +28,17 @@ namespace WinCalendar
         private WeatherClient weatherClient;
         private System.Threading.CancellationTokenSource citySearch;
         private int searchRevision;
-        private readonly RadioButton eventTiming, fiveMinutes, twoMinutes;
+        private readonly RadioButton eventTiming, fiveMinutes, twoMinutes, oneMinute;
         private readonly NumericUpDown firstDay, secondDay;
         private readonly TrackBar volume;
         private readonly DateTimePicker from, to;
         private readonly Label title, error, volumeLabel, paydayPreview;
-        private readonly Button back, save, connection;
-        private readonly CalendarSymbolButton close;
+        private readonly Button save, connection;
+        internal const int ScreenshotsPage = 6, LayoutPage = 7;
+        private static readonly int[] TabWidths = { 79, 103, 61, 78, 89, 72, 105, 93 };
+        private readonly Button[] shortcutButtons = new Button[6];
+        private readonly int[] shortcutKeys = new int[6];
+        private int recording = -1;
         private readonly Dictionary<Control, Rectangle> bounds = new Dictionary<Control, Rectangle>();
         private readonly string[] colorCodes = { null, "#C42B36", "#247A53", "#2563A6", "#7950B3", "#A35F18", "#B03B7F" };
         private Font body, heading, sectionFont;
@@ -41,13 +46,15 @@ namespace WinCalendar
         private bool loading;
         private AppPreferences draft;
         internal Func<Point> PointerPosition = delegate { return Cursor.Position; };
-        internal event EventHandler BackRequested, CloseRequested, ConnectionRequested, ReminderPreviewRequested, CatalogRefreshRequested;
+        internal event EventHandler CloseRequested, ConnectionRequested, CatalogRefreshRequested;
+        internal event Action<AppPreferences> ReminderPreviewRequested;
         internal event Action<AppPreferences> SaveRequested;
         internal AppPreferences Draft { get { return draft; } }
         internal Size NaturalSize { get { return new Size(Scale(720), Scale(460)); } }
         internal int SelectedPage { get { return selectedPage; } }
+        internal int PageCount { get { return pages.Count; } }
         internal Button ConnectionButton { get { return connection; } }
-        internal Button BackButton { get { return back; } }
+        internal Button SaveButton { get { return save; } }
         internal bool LayoutFits { get { return bounds.Keys.All(c => c == content || c.Parent.ClientRectangle.Contains(c.Bounds)); } }
         internal string LayoutIssues { get { return String.Join("; ", bounds.Keys.Where(c => c != content && !c.Parent.ClientRectangle.Contains(c.Bounds)).Select(c => c.GetType().Name + " " + c.Text + " " + c.Bounds + " in " + c.Parent.ClientRectangle)); } }
         internal int ScrollOffset { get { return -viewport.AutoScrollPosition.Y; } }
@@ -73,8 +80,6 @@ namespace WinCalendar
             AutoScaleMode = AutoScaleMode.None; Size = new Size(720, 460);
             title = Label(this, UiText.Get("Параметры"), new Rectangle(20, 14, 660, 34)); title.Tag = "heading";
             Label version = Label(this, "WinCalendar · " + typeof(PreferencesEditor).Assembly.GetName().Version.ToString(3), new Rectangle(20, 44, 500, 16)); version.Tag = "muted";
-            close = new CalendarSymbolButton { Bounds = new Rectangle(668, 16, 32, 32), IsClose = true, AccessibleName = UiText.Get("Закрыть календарь") };
-            close.Click += delegate { if (CloseRequested != null) CloseRequested(this, EventArgs.Empty); }; Controls.Add(close);
             viewport = new BufferedPanel { Bounds = new Rectangle(20, 112, 680, 276), AutoScroll = true, TabStop = false };
             content = new BufferedPanel { Bounds = new Rectangle(0, 0, 680, 276) };
             viewport.Controls.Add(content); Controls.Add(viewport);
@@ -89,14 +94,15 @@ namespace WinCalendar
 
             Panel reminder = Section(UiText.Get("Напоминания"), new Rectangle(360, 0, 336, 264));
             eventTiming = Option(reminder, UiText.Get("Из настроек события"), new Rectangle(0, 36, 312, 26));
-            fiveMinutes = Option(reminder, UiText.Get("За 5 минут"), new Rectangle(0, 66, 312, 26));
-            twoMinutes = Option(reminder, UiText.Get("За 2 минуты"), new Rectangle(0, 96, 312, 26));
-            Label(reminder, UiText.Get("События Google не меняются.\nВесь день — по настройкам Google."), new Rectangle(0, 128, 312, 34));
-            Label(reminder, UiText.Get("Анимация значка"), new Rectangle(0, 168, 312, 22));
-            strength = Combo(reminder, new Rectangle(0, 194, 312, 30), new[] { UiText.Get("Деликатная"), UiText.Get("Обычная"), UiText.Get("Выразительная") });
+            fiveMinutes = Option(reminder, UiText.Get("За 5 минут"), new Rectangle(0, 62, 312, 26));
+            twoMinutes = Option(reminder, UiText.Get("За 2 минуты"), new Rectangle(0, 88, 312, 26));
+            oneMinute = Option(reminder, UiText.Get("За 1 минуту"), new Rectangle(0, 114, 312, 26));
+            Label(reminder, UiText.Get("События Google не меняются.\nВесь день — по настройкам Google."), new Rectangle(0, 144, 312, 34));
+            Label animationLabel = Label(reminder, UiText.Get("Анимация значка"), new Rectangle(0, 184, 312, 22));
+            strength = Combo(reminder, new Rectangle(0, 208, 312, 30), new[] { UiText.Get("Деликатная"), UiText.Get("Обычная"), UiText.Get("Выразительная") });
             strength.AccessibleName = UiText.Get("Интенсивность пульсации");
-            Button visualPreview = Action(reminder, UiText.Get("Проверить напоминание"), new Rectangle(0, 232, 312, 30));
-            visualPreview.Click += delegate { if (ReminderPreviewRequested != null) ReminderPreviewRequested(this, EventArgs.Empty); };
+            Button visualPreview = Action(reminder, UiText.Get("Проверить напоминание"), new Rectangle(0, 240, 312, 24));
+            visualPreview.Click += delegate { Collect(); if (ReminderPreviewRequested != null) ReminderPreviewRequested(new JavaScriptSerializer().Deserialize<AppPreferences>(Json.Serialize(draft))); };
 
             Panel sounds = Section(UiText.Get("Звук"), new Rectangle(0, 288, 336, 248));
             audio = Check(sounds, UiText.Get("Звук напоминаний"), new Rectangle(0, 36, 312, 28));
@@ -204,6 +210,33 @@ namespace WinCalendar
             AddPage(UiText.Get("Зарплата"), salary);
             AddPage(UiText.Get("Календари"), sources, account);
             AddPage(UiText.Get("Погода"), weather);
+            Panel screenshots = Section(UiText.Get("Скриншоты"), new Rectangle(0, 0, 680, 250));
+            fullScreenshot = Check(screenshots, UiText.Get("Весь экран с редактором"), new Rectangle(0, 38, 370, 32));
+            areaScreenshot = Check(screenshots, UiText.Get("Область с редактором"), new Rectangle(0, 80, 370, 32));
+            quickScreenshot = Check(screenshots, UiText.Get("Область сразу в буфер обмена"), new Rectangle(0, 122, 370, 32));
+            scrollScreenshot = Check(screenshots, UiText.Get("Страница с прокруткой"), new Rectangle(0, 164, 370, 32));
+            AddShortcutButton(screenshots, 5, 164);
+            screenshotSound = Check(screenshots, UiText.Get("Звук затвора при снимке"), new Rectangle(0, 210, 370, 32));
+            shutterChoice = Combo(screenshots, new Rectangle(386, 210, 276, 32), new[] { UiText.Get("Фотоаппарат"), "macOS" });
+            shutterChoice.AccessibleName = UiText.Get("Звук затвора при снимке");
+            screenshotSound.CheckedChanged += delegate { shutterChoice.Enabled = screenshotSound.Checked; };
+            for (int i = 0; i < 3; i++) AddShortcutButton(screenshots, i, 38 + i * 42);
+            AddPage(UiText.Get("Скриншоты"), screenshots);
+
+            Panel typing = Section(UiText.Get("Исправление раскладки"), new Rectangle(0, 0, 680, 200));
+            layoutCorrection = Check(typing, UiText.Get("Исправлять раскладку RU ↔ EN"), new Rectangle(0, 38, 365, 30));
+            string correctLabel = UiText.Get("Исправить слово слева");
+            string undoLabel = UiText.Get("Отменить последнее исправление");
+            Label(typing, correctLabel, new Rectangle(0, 87, 365, 24));
+            Label(typing, undoLabel, new Rectangle(0, 129, 365, 24));
+            Button correctShortcut = AddShortcutButton(typing, 3, 82);
+            correctShortcut.AccessibleName = correctLabel;
+            correctShortcut.FlatAppearance.BorderSize = 1;
+            Button undoShortcut = AddShortcutButton(typing, 4, 124);
+            undoShortcut.AccessibleName = undoLabel;
+            undoShortcut.FlatAppearance.BorderSize = 1;
+            Label(typing, UiText.Get("Нажмите на сочетание, затем нажмите новые клавиши."), new Rectangle(0, 170, 655, 25)).Tag = "muted";
+            AddPage(UiText.Get("Раскладка"), typing);
             general.Location = Point.Empty;
             pinned.Bounds = new Rectangle(344, 0, 336, 196);
             pinned.Controls.OfType<Label>().First(c => Object.Equals(c.Tag, "section")).Width = 336;
@@ -214,7 +247,7 @@ namespace WinCalendar
             foreach (Label label in account.Controls.OfType<Label>().ToArray()) { account.Controls.Remove(label); label.Dispose(); }
             connection.Bounds = new Rectangle(0, 0, 312, 34);
             reminder.Bounds = new Rectangle(0, 0, 680, 264);
-            reminder.Controls.OfType<Label>().First(c => c.Top == 168).Bounds = new Rectangle(344, 36, 312, 22);
+            animationLabel.Bounds = new Rectangle(344, 36, 312, 22);
             strength.Bounds = new Rectangle(344, 66, 312, 30);
             visualPreview.Bounds = new Rectangle(344, 112, 312, 34);
             sounds.Location = Point.Empty; silence.Location = new Point(344, 0);
@@ -224,14 +257,22 @@ namespace WinCalendar
                 foreach (Control child in section.Controls)
                 { if (child.Left >= 360) child.Left -= 16; if (Object.Equals(child.Tag, "section")) child.Width = section.Width; }
 
-            error = Label(this, "", new Rectangle(132, 406, 340, 34)); error.AutoEllipsis = true;
-            back = Action(this, UiText.Get("Назад"), new Rectangle(20, 406, 96, 34));
-            save = Action(this, UiText.Get("Сохранить"), new Rectangle(496, 406, 204, 34)); save.Tag = "primary";
-            viewport.TabIndex = 6; back.TabIndex = 7; save.TabIndex = 8; close.TabIndex = 9;
-            back.Click += delegate { if (BackRequested != null) BackRequested(this, EventArgs.Empty); };
+            error = Label(this, "", new Rectangle(20, 406, 450, 34)); error.AutoEllipsis = true;
+            save = Action(this, UiText.Get("Сохранить"), new Rectangle(496, 406, 204, 34));
+            save.Cursor = Cursors.Hand;
+            viewport.TabIndex = tabs.Count; save.TabIndex = tabs.Count + 1;
             save.Click += delegate { Collect(); if (SaveRequested != null) SaveRequested(draft); };
             foreach (Control control in CalendarPanel.Descendants(this)) if (!(control.Parent is NumericUpDown)) bounds[control] = control.Bounds;
             SetDpi(96); Application.AddMessageFilter(this);
+        }
+
+        private Button AddShortcutButton(Panel panel, int slot, int top)
+        {
+            Button button = Action(panel, "", new Rectangle(386, top, 276, 32));
+            shortcutButtons[slot] = button;
+            button.Click += delegate { recording = slot; button.Text = UiText.Get("Нажмите сочетание…"); };
+            button.Leave += delegate { if (recording == slot) EndRecording(); };
+            return button;
         }
 
         private void AddPage(string text, params Panel[] sections)
@@ -239,7 +280,8 @@ namespace WinCalendar
             int index = pages.Count;
             Panel page = new BufferedPanel { Bounds = new Rectangle(0, 0, 680, 276), Visible = index == 0 };
             content.Controls.Add(page); foreach (Panel section in sections) page.Controls.Add(section); pages.Add(page);
-            Button tab = Action(this, text, new Rectangle(20 + index * 113, 68, 113, 32));
+            int left = index == 0 ? 20 : tabs[index - 1].Right;
+            Button tab = Action(this, text, new Rectangle(left, 68, TabWidths[index], 32));
             tab.AccessibleRole = AccessibleRole.PageTab; tab.TabIndex = index;
             tab.Click += delegate { ShowPage(index); };
             tabs.Add(tab);
@@ -252,14 +294,28 @@ namespace WinCalendar
             ownWeather.Checked = draft.WeatherEnabled; selectedWeatherCity = draft.WeatherCity; cityResults.Items.Clear(); cityQuery.Text = ""; UpdateSelectedCity();
             cityStatus.Text = draft.WeatherEnabled ? UiText.Get("Выберите город из результатов поиска.") : UiText.Get("Включите «Мини-приложения» Windows.\nКалендарь появится справа от погоды.");
             calendars.Items.Clear(); foreach (CalendarChoice item in draft.Calendars) calendars.Items.Add(item, !draft.DisabledCalendars.Contains(item.Id));
+            recording = -1;
+            layoutCorrection.Checked = draft.LayoutCorrection;
+            shortcutKeys[5] = draft.ScrollScreenshotKey; scrollScreenshot.Checked = draft.ScrollScreenshot;
+            shortcutKeys[0] = draft.FullScreenshotKey; shortcutKeys[1] = draft.AreaScreenshotKey; shortcutKeys[2] = draft.QuickScreenshotKey;
+            shortcutKeys[3] = draft.CorrectLayoutKey; shortcutKeys[4] = draft.UndoLayoutKey;
+            for (int i = 0; i < shortcutKeys.Length; i++) shortcutButtons[i].Text = ScreenshotShortcuts.Format(shortcutKeys[i]);
+            fullScreenshot.Checked = draft.FullScreenshot; areaScreenshot.Checked = draft.AreaScreenshot;
+            quickScreenshot.Checked = draft.QuickScreenshot; screenshotSound.Checked = draft.ScreenshotSound;
+            shutterChoice.SelectedIndex = draft.UseMacScreenshotSound ? 1 : 0; shutterChoice.Enabled = screenshotSound.Checked;
             audio.Checked = draft.SoundEnabled; sound.SelectedIndex = draft.SoundStyle; volume.Value = draft.Volume;
             quiet.Checked = draft.QuietEnabled; from.Value = DateTime.Today.AddMinutes(draft.QuietStart); to.Value = DateTime.Today.AddMinutes(draft.QuietEnd);
             privacy.Checked = draft.PrivateMode; nextTip.Checked = draft.ShowNextTooltip; strength.SelectedIndex = draft.PulseStrength;
-            language.SelectedIndex = draft.Language == "en" ? 1 : 0; weatherWidget.Checked = WeatherDateWindow.IsEnabled; startup.Checked = ShellIntegration.StartsWithWindows;
-            eventTiming.Checked = draft.ReminderTiming == 0; fiveMinutes.Checked = draft.ReminderTiming == 1; twoMinutes.Checked = draft.ReminderTiming == 2;
+            language.SelectedIndex = draft.Language == "en" ? 1 : 0; ReadShellFlags();
+            eventTiming.Checked = draft.ReminderTiming == 0; fiveMinutes.Checked = draft.ReminderTiming == 1; twoMinutes.Checked = draft.ReminderTiming == 2; oneMinute.Checked = draft.ReminderTiming == 3;
             paydayEnabled.Checked = draft.PaydayEnabled; frequency.SelectedIndex = draft.PaydayFrequency == 2 ? 1 : 0; firstDay.Value = draft.PaydayFirst; secondDay.Value = draft.PaydaySecond;
             volumeLabel.Text = UiText.Get("Громкость · ") + volume.Value + "%"; error.Text = "";
             loading = false; if (calendars.Items.Count > 0) calendars.SelectedIndex = 0; LoadCalendarColor(); UpdateSalaryPreview(); ShowPage(0);
+        }
+        internal void ReadShellFlags()
+        {
+            weatherWidget.Checked = WeatherDateWindow.IsEnabled;
+            startup.Checked = ShellIntegration.StartsWithWindows;
         }
         private void UpdateSelectedCity() { selectedCity.Text = UiText.Get("Выбранный город") + "\n" + (selectedWeatherCity == null ? UiText.Get("Город не выбран") : selectedWeatherCity.ToString()); }
         private void UpdateSalaryPreview()
@@ -277,12 +333,19 @@ namespace WinCalendar
         private void Collect()
         {
             draft.DisabledCalendars = calendars.Items.Cast<CalendarChoice>().Where((item, index) => !calendars.GetItemChecked(index)).Select(c => c.Id).ToList();
+            draft.LayoutCorrection = layoutCorrection.Checked;
+            draft.CorrectLayoutKey = shortcutKeys[3]; draft.UndoLayoutKey = shortcutKeys[4];
+            draft.ScrollScreenshotKey = shortcutKeys[5]; draft.ScrollScreenshot = scrollScreenshot.Checked;
+            draft.FullScreenshotKey = shortcutKeys[0]; draft.AreaScreenshotKey = shortcutKeys[1]; draft.QuickScreenshotKey = shortcutKeys[2];
+            draft.FullScreenshot = fullScreenshot.Checked; draft.AreaScreenshot = areaScreenshot.Checked;
+            draft.QuickScreenshot = quickScreenshot.Checked; draft.ScreenshotSound = screenshotSound.Checked;
+            draft.UseMacScreenshotSound = shutterChoice.SelectedIndex == 1;
             draft.SoundEnabled = audio.Checked; draft.SoundStyle = sound.SelectedIndex; draft.Volume = volume.Value;
             draft.QuietEnabled = quiet.Checked; draft.QuietStart = from.Value.Hour * 60 + from.Value.Minute; draft.QuietEnd = to.Value.Hour * 60 + to.Value.Minute;
             draft.PrivateMode = privacy.Checked; draft.ShowNextTooltip = nextTip.Checked; draft.PulseStrength = strength.SelectedIndex;
             draft.Language = language.SelectedIndex == 1 ? "en" : "ru"; draft.WeatherWidgetChange = weatherWidget.Checked; draft.StartupChange = startup.Checked;
             draft.WeatherEnabled = ownWeather.Checked; draft.WeatherCity = selectedWeatherCity;
-            draft.ReminderTiming = fiveMinutes.Checked ? 1 : twoMinutes.Checked ? 2 : 0;
+            draft.ReminderTiming = fiveMinutes.Checked ? 1 : twoMinutes.Checked ? 2 : oneMinute.Checked ? 3 : 0;
             draft.PaydayEnabled = paydayEnabled.Checked; draft.PaydayFrequency = frequency.SelectedIndex == 1 ? 2 : 1; draft.PaydayFirst = (int)firstDay.Value; draft.PaydaySecond = (int)secondDay.Value; draft.Normalize();
         }
         internal void ShowError(string message) { error.Text = message; }
@@ -322,8 +385,17 @@ namespace WinCalendar
         protected override void OnResize(EventArgs e) { base.OnResize(e); if (viewport != null && dpi > 0) LayoutFrame(); }
         private void LayoutFrame()
         {
-            viewport.Bounds = new Rectangle(Scale(20), Scale(112), Math.Max(100, Width - Scale(40)), Math.Max(80, Height - Scale(184)));
-            back.Top = save.Top = error.Top = Height - Scale(54); save.Left = Width - Scale(224); close.Left = Width - Scale(52);
+            int left = Scale(20), width = Math.Max(1, Width - 2 * left);
+            bool wrap = width < Scale(680) - 1;
+            for (int i = 0; i < tabs.Count; i++)
+            {
+                int x = wrap ? left + width * (i % 4) / 4 : i == 0 ? left : tabs[i - 1].Right;
+                tabs[i].Bounds = new Rectangle(x, Scale(68 + (wrap ? i / 4 * 32 : 0)),
+                    wrap ? width * (i % 4 + 1) / 4 - width * (i % 4) / 4 : Scale(TabWidths[i]), Scale(32));
+            }
+            int top = Scale(wrap ? 144 : 112);
+            viewport.Bounds = new Rectangle(left, top, width, Math.Max(1, Height - top - Scale(72)));
+            save.Top = error.Top = Height - Scale(54); save.Left = Width - Scale(224);
             error.Width = Math.Max(0, save.Left - error.Left - Scale(12));
             title.Width = Math.Max(80, Width - Scale(100));
         }
@@ -335,10 +407,21 @@ namespace WinCalendar
             {
                 c.BackColor = c is ComboBox || c is ListBox || c is TextBox || c is NumericUpDown ? palette.EventSurface : palette.Surface; c.ForeColor = palette.Ink;
                 if (Object.Equals(c.Tag, "muted")) c.ForeColor = palette.Secondary;
-                Button b = c as Button; if (b != null) b.FlatAppearance.MouseOverBackColor = palette.Hover;
-                if (Object.Equals(c.Tag, "primary")) { c.BackColor = palette.Accent; c.ForeColor = palette.OnAccent; }
+                Button b = c as Button;
+                if (b != null)
+                {
+                    b.FlatAppearance.MouseOverBackColor = palette.Hover;
+                    if (b.FlatAppearance.BorderSize > 0) b.FlatAppearance.BorderColor = palette.Rule;
+                }
             }
-            close.Palette = palette; error.ForeColor = palette.Accent;
+            save.BackColor = palette.Accent;
+            save.ForeColor = palette.OnAccent;
+            bool lightText = palette.OnAccent.GetBrightness() > 0.5f;
+            save.FlatAppearance.MouseOverBackColor = SystemInformation.HighContrast ? palette.Accent :
+                (lightText ? Color.FromArgb(168, 30, 42) : Color.FromArgb(255, 112, 122));
+            save.FlatAppearance.MouseDownBackColor = SystemInformation.HighContrast ? palette.Accent :
+                (lightText ? Color.FromArgb(145, 24, 36) : Color.FromArgb(249, 98, 110));
+            error.ForeColor = palette.Accent;
             for (int i = 0; i < tabs.Count; i++)
             {
                 tabs[i].BackColor = i == selectedPage ? palette.Hover : palette.Surface;
@@ -370,14 +453,47 @@ namespace WinCalendar
             int step = lines < 0 ? viewport.ClientSize.Height - Scale(24) : Scale(16) * Math.Max(0, lines);
             viewport.AutoScrollPosition = new Point(-viewport.AutoScrollPosition.X, Math.Max(0, -viewport.AutoScrollPosition.Y - notches * step)); return true;
         }
+        private void EndRecording()
+        {
+            if (recording < 0) return;
+            shortcutButtons[recording].Text = ScreenshotShortcuts.Format(shortcutKeys[recording]);
+            recording = -1;
+        }
+
+        internal bool CaptureShortcut(int chord)
+        {
+            if (recording < 0 || !ContainsFocus) return false;
+            shortcutKeys[recording] = chord;
+            EndRecording();
+            error.Text = "";
+            return true;
+        }
+
+        [DllImport("user32.dll")] private static extern short GetKeyState(int key);
         protected override bool ProcessCmdKey(ref Message msg, Keys key)
         {
+            if (recording >= 0)
+            {
+                Keys code = key & Keys.KeyCode;
+                if (key == Keys.Escape) { EndRecording(); return true; }
+                if (key == Keys.Tab || key == (Keys.Shift | Keys.Tab)) EndRecording();
+                else
+                {
+                    if (code == Keys.ControlKey || code == Keys.ShiftKey || code == Keys.Menu || code == Keys.LWin || code == Keys.RWin) return true;
+                    int chord = (int)key;
+                    if (GetKeyState((int)Keys.LWin) < 0 || GetKeyState((int)Keys.RWin) < 0) chord |= ScreenshotShortcuts.WinModifier;
+                    if ((chord & ~255) == 0 && (code < Keys.F1 || code > Keys.F24) && code != Keys.PrintScreen)
+                        error.Text = UiText.Get("Добавьте Ctrl, Alt, Shift или Win.");
+                    else CaptureShortcut(chord);
+                    return true;
+                }
+            }
             if ((key == Keys.Left || key == Keys.Right) && tabs.Any(tab => tab.Focused))
             {
                 ShowPage((selectedPage + (key == Keys.Right ? 1 : tabs.Count - 1)) % tabs.Count);
                 tabs[selectedPage].Focus(); return true;
             }
-            if (key == Keys.Escape) { if (BackRequested != null) BackRequested(this, EventArgs.Empty); return true; }
+            if (key == Keys.Escape) { if (CloseRequested != null) CloseRequested(this, EventArgs.Empty); return true; }
             return base.ProcessCmdKey(ref msg, key);
         }
         protected override void Dispose(bool disposing)

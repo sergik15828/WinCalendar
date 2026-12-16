@@ -15,6 +15,7 @@ namespace WinCalendar
         private readonly Action open;
         private readonly Action<WeatherView> openWeather, updateWeather;
         private readonly WeatherService weather;
+        internal WeatherView CurrentWeather { get { return weather.View; } }
         private bool showWeather = true;
         private int weatherRevision, renderedWeatherRevision = -1;
         private int layoutRevision;
@@ -24,7 +25,19 @@ namespace WinCalendar
         private Rectangle renderedBounds;
         private Size renderedFrame;
         private bool? renderedDark;
-        private bool renderedHover;
+        private bool renderedHover, renderedStale, renderedUsable;
+        private DateTime? missingSince;
+        internal bool PlacementUnavailable { get; private set; }
+        internal event Action PlacementChanged;
+
+        internal void RecordPlacement(bool missing, DateTime now)
+        {
+            missingSince = missing ? missingSince ?? now : (DateTime?)null;
+            bool unavailable = missingSince.HasValue && now - missingSince.Value >= TimeSpan.FromSeconds(2);
+            if (unavailable == PlacementUnavailable) return;
+            PlacementUnavailable = unavailable;
+            if (PlacementChanged != null) PlacementChanged();
+        }
         private double renderedPhase = -1;
         private bool renderedReminder;
         private string renderedLanguage;
@@ -68,7 +81,7 @@ namespace WinCalendar
             if (IsDisposed) return;
             bool attention = TaskbarAnchor.ReminderActive && TaskbarAnchor.ReminderMotion && Visible;
             timer.Interval = attention ? 33 : DateTime.UtcNow < settleUntil ? 50 : 500;
-            if (!IsEnabled) { placement = null; HideDate(); return; }
+            if (!IsEnabled) { placement = null; RecordPlacement(false, DateTime.UtcNow); HideDate(); return; }
             RefreshWeather();
             if (!locating && DateTime.UtcNow - lastLocate > TimeSpan.FromSeconds(2))
             {
@@ -82,7 +95,8 @@ namespace WinCalendar
                 if (IsDisposed) return;
                 if (!IsEnabled) { HideDate(); return; }
             }
-            if (placement == null || !WeatherPlacement.TaskbarExposed(placement)) { HideDate(); return; }
+            if (placement == null) { if (!locating) RecordPlacement(true, DateTime.UtcNow); HideDate(); return; }
+            if (!WeatherPlacement.TaskbarExposed(placement)) { HideDate(); return; }
             Rectangle target = placement.DateBounds;
             SetProp(Handle, "WinCalendar.SystemWeatherVisible", new IntPtr(placement.SystemWeatherVisible ? 1 : 0));
             RenderAt(target);
@@ -96,11 +110,14 @@ namespace WinCalendar
             if (reminder && !reminderClock.IsRunning) reminderClock.Restart();
             if (!reminder) reminderClock.Reset();
             double phase = reminder && TaskbarAnchor.ReminderMotion ? reminderClock.Elapsed.TotalMilliseconds % 2600 / 2600 : 0;
-            if (!Visible || renderedBounds != target || paintedDate != clock().Date || renderedDark != dark || renderedHover != hover || renderedLanguage != UiText.Language || renderedReminder != reminder || renderedWeatherRevision != weatherRevision || (reminder && phase != renderedPhase))
+            bool stale = weather.View.Stale, usable = weather.View.Usable;
+            if (!Visible || renderedStale != stale || renderedUsable != usable || renderedBounds != target || paintedDate != clock().Date || renderedDark != dark || renderedHover != hover || renderedLanguage != UiText.Language || renderedReminder != reminder || renderedWeatherRevision != weatherRevision || (reminder && phase != renderedPhase))
             {
                 paintedDate = clock().Date; renderedBounds = target; renderedDark = dark; renderedHover = hover;
                 renderedReminder = reminder; renderedPhase = phase;
                 renderedLanguage = UiText.Language;
+                if ((renderedStale != stale || renderedUsable != usable) && updateWeather != null) updateWeather(weather.View);
+                renderedStale = stale; renderedUsable = usable;
                 renderedWeatherRevision = weatherRevision;
                 SetProp(Handle, "WinCalendar.WeatherReminderActive", new IntPtr(reminder ? 1 : 0));
                 SetProp(Handle, "WinCalendar.WeatherBaseHeight", new IntPtr(target.Height));
@@ -111,7 +128,8 @@ namespace WinCalendar
                 if (showWeather) AccessibleName += "; " + UiText.Get("Погода") + ": " + weather.View.Temperature + ", " + weather.View.Status;
                 using (Bitmap bitmap = WeatherWidgetRenderer.Draw(paintedDate, target.Width, target.Height, dark, hover, reminder, phase, weather.View, showWeather))
                 {
-                    if (!ReminderOverlay.Present(Handle, bitmap, new Point(target.Left, target.Top - (bitmap.Height - target.Height)))) { HideDate(); return; }
+                    if (!ReminderOverlay.Present(Handle, bitmap, new Point(target.Left, target.Top - (bitmap.Height - target.Height)))) { RecordPlacement(true, DateTime.UtcNow); HideDate(); return; }
+                    RecordPlacement(false, DateTime.UtcNow);
                     renderedFrame = bitmap.Size;
                 }
             }

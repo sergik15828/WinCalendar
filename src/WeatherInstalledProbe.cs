@@ -25,12 +25,10 @@ namespace WinCalendar
                 long style = GetWindowLongPtr(date, -20).ToInt64();
                 Need((style & 0x08000080) == 0x08000080 && (style & 0x40000) == 0, "Date is a nonactivating toolwindow with no taskbar button");
                 Rectangle bounds = Bounds(date);
-                // A real user can leave preferences selected before this probe.
-                // Return through its Back action to establish a calendar baseline.
                 SendMessage(host, Program.CommandMessage, new IntPtr(Program.PreferencesCommand), IntPtr.Zero); Thread.Sleep(300);
                 IntPtr flyout = Find("WinCalendar.Flyout", pid);
-                IntPtr initialBack = BackButton(flyout); Need(initialBack != IntPtr.Zero, "Calendar baseline has a preferences Back action");
-                SendMessage(initialBack, 0xf5, IntPtr.Zero, IntPtr.Zero); Thread.Sleep(150);
+                ClosePreferencesDialog(flyout);
+                if (IsWindowVisible(flyout)) { Click(date); Thread.Sleep(250); }
                 SendMessage(host, Program.CommandMessage, new IntPtr(Program.PreviewReminderCommand), IntPtr.Zero);
                 Thread.Sleep(700);
                 Need(GetProp(date, "WinCalendar.WeatherReminderActive").ToInt64() == 1, "Widget reminder is active");
@@ -57,14 +55,9 @@ namespace WinCalendar
                     Click(date); Thread.Sleep(250); Need(!IsWindowVisible(flyout), "Calendar closes after returning from weather");
                 }
                 SendMessage(host, Program.CommandMessage, new IntPtr(Program.PreferencesCommand), IntPtr.Zero); Thread.Sleep(500);
-                Need(Find("WinCalendar.Flyout", pid) == flyout && IsWindowVisible(flyout) && Bounds(flyout).Height > calendarBounds.Height,
-                    "Unified preferences enlarge the same flyout window");
-                IntPtr back = BackButton(flyout); Need(back != IntPtr.Zero, "Preferences have a visible fixed Back action");
-                SendMessage(back, 0xf5, IntPtr.Zero, IntPtr.Zero); Thread.Sleep(250);
-                Need(Bounds(flyout).Size == calendarBounds.Size && IsWindowVisible(flyout), "Back restores the original calendar size");
-                Click(date); Thread.Sleep(200);
-                Need(!IsWindowVisible(flyout), "Final calendar is hidden");
-                File.WriteAllText(file, "PASS installed weather date, native click, shared calendar, animated icon and acknowledgement\r\nDate=" + bounds + "\r\nIconAnimationAdvanced=" + animated + "\r\nStoppedAfterClick=True\r\nStableAfterOpenAndClose=True\r\nWeatherDetailsSameWindow=" + combined + "\r\nSystemWeatherVisible=" + (GetProp(date, "WinCalendar.SystemWeatherVisible").ToInt64() == 1) + "\r\nUnifiedPreferencesSameWindow=True\r\nFinalCalendarVisible=False");
+                ClosePreferencesDialog(flyout);
+                Need(!IsWindowVisible(flyout) && Bounds(flyout).Size == calendarBounds.Size, "Closing preferences preserves the hidden calendar");
+                File.WriteAllText(file, "PASS installed weather date, native click, shared calendar, animated icon and acknowledgement\r\nDate=" + bounds + "\r\nIconAnimationAdvanced=" + animated + "\r\nStoppedAfterClick=True\r\nStableAfterOpenAndClose=True\r\nWeatherDetailsSameWindow=" + combined + "\r\nSystemWeatherVisible=" + (GetProp(date, "WinCalendar.SystemWeatherVisible").ToInt64() == 1) + "\r\nSeparatePreferencesWindow=True\r\nFinalCalendarVisible=False");
                 return 0;
             }
             catch (Exception error)
@@ -104,19 +97,20 @@ namespace WinCalendar
             }, IntPtr.Zero); return found;
         }
         private delegate bool Callback(IntPtr h, IntPtr parameter);
-        private static IntPtr BackButton(IntPtr parent)
+        private static void ClosePreferencesDialog(IntPtr flyout)
         {
-            IntPtr result = IntPtr.Zero;
-            EnumChildWindows(parent, delegate(IntPtr h, IntPtr unused)
+            IntPtr dialog = IntPtr.Zero;
+            EnumWindows(delegate(IntPtr h, IntPtr unused)
             {
-                if (!IsWindowVisible(h)) return true;
-                StringBuilder kind = new StringBuilder(128); GetClassName(h, kind, kind.Capacity);
-                if (!kind.ToString().ToUpperInvariant().Contains("BUTTON")) return true;
-                StringBuilder text = new StringBuilder(64); GetWindowText(h, text, text.Capacity);
-                if (text.ToString() == "Back" || text.ToString() == "\u041d\u0430\u0437\u0430\u0434") { result = h; return false; }
+                if (IsWindowVisible(h) && GetWindow(h, 4) == flyout && flyout != IntPtr.Zero)
+                { dialog = h; return false; }
                 return true;
-            }, IntPtr.Zero); return result;
+            }, IntPtr.Zero);
+            Need(dialog != IntPtr.Zero, "Separate preferences window is visible");
+            SendMessage(dialog, 0x10, IntPtr.Zero, IntPtr.Zero); Thread.Sleep(200);
+            Need(!IsWindowVisible(dialog), "Standard window close dismisses preferences");
         }
+        [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
         [StructLayout(LayoutKind.Sequential)] private struct NativeRect { internal int Left, Top, Right, Bottom; }
         [DllImport("user32.dll")] private static extern bool EnumWindows(Callback callback, IntPtr parameter);
         [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr h, Callback callback, IntPtr parameter);

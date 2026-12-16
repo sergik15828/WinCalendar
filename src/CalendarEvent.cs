@@ -22,6 +22,12 @@ namespace WinCalendar
         public string CalendarName { get; set; }
         public string CalendarTimeZone { get; set; }
         public List<int> PopupReminderMinutes { get; set; }
+        public bool PrimaryCalendar { get; set; }
+        public string SelfEmail { get; set; }
+        public bool OrganizerSelf { get; set; }
+        public bool Declined { get; set; }
+        internal bool CanDecline { get { return PrimaryCalendar && !OrganizerSelf && !String.IsNullOrEmpty(SelfEmail) && !String.IsNullOrEmpty(Id) && !String.IsNullOrEmpty(CalendarId); } }
+        internal string DismissalKey { get { return (CalendarId ?? "") + "\u001f" + Id + "\u001f" + ReminderStart.UtcTicks; } }
 
         internal DateTimeOffset ReminderStart
         {
@@ -96,11 +102,26 @@ namespace WinCalendar
                 object useDefault, overrides;
                 bool custom = reminders != null && reminders.TryGetValue("useDefault", out useDefault) && Object.Equals(useDefault, false);
                 List<int> minutes = custom ? (reminders.TryGetValue("overrides", out overrides) ? GoogleReminderRules.PopupMinutes(overrides) : new List<int>()) : new List<int>(defaultMinutes);
-                page.Events.Add(new CalendarEvent { Id = Json.Text(data, "id"), Title = String.IsNullOrWhiteSpace(title) ? UiText.Get("Без названия") : title,
-                    Url = SafeGoogleLink(Json.Text(data, "htmlLink")), MeetUrl = MeetLink(data), ICalUid = Json.Text(data, "iCalUID"), AllDay = allDay, Start = from, End = to, PopupReminderMinutes = minutes });
+                CalendarEvent entry = new CalendarEvent { Id = Json.Text(data, "id"), Title = String.IsNullOrWhiteSpace(title) ? UiText.Get("Без названия") : title,
+                    Url = SafeGoogleLink(Json.Text(data, "htmlLink")), MeetUrl = MeetLink(data), ICalUid = Json.Text(data, "iCalUID"), AllDay = allDay, Start = from, End = to, PopupReminderMinutes = minutes };
+                object organizer, attendees;
+                if (data.TryGetValue("organizer", out organizer)) entry.OrganizerSelf = Flag(organizer as Dictionary<string, object>, "self");
+                if (data.TryGetValue("attendees", out attendees) && attendees is IEnumerable)
+                    foreach (object attendee in (IEnumerable)attendees)
+                    {
+                        var person = attendee as Dictionary<string, object>;
+                        if (!Flag(person, "self")) continue;
+                        entry.SelfEmail = Json.Text(person, "email");
+                        entry.OrganizerSelf |= Flag(person, "organizer");
+                        entry.Declined = Json.Text(person, "responseStatus") == "declined";
+                    }
+                page.Events.Add(entry);
             }
             return page;
         }
+
+        internal static bool Flag(Dictionary<string, object> data, string key)
+        { object value; return data != null && data.TryGetValue(key, out value) && Object.Equals(value, true); }
 
         private static string MeetLink(Dictionary<string, object> data)
         {

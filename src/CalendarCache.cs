@@ -11,11 +11,15 @@ namespace WinCalendar
     {
         public DateTime UpdatedUtc { get; set; }
         public List<CalendarEvent> Events { get; set; }
+        public List<string> FailedCalendars { get; set; }
+        public List<string> SkippedCalendars { get; set; }
     }
 
     internal sealed class CalendarCache
     {
         private readonly string directory;
+        private static JavaScriptSerializer Serializer()
+        { return new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 }; }
         internal CalendarCache(string path) { directory = path; }
 
         private string PathFor(string identity, DateTime first, TimeZoneInfo zone)
@@ -33,7 +37,7 @@ namespace WinCalendar
                 string path = PathFor(identity, first, zone);
                 if (!File.Exists(path)) return null;
                 byte[] plaintext = ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser);
-                try { return new JavaScriptSerializer().Deserialize<CalendarSnapshot>(Encoding.UTF8.GetString(plaintext)); }
+                try { return Serializer().Deserialize<CalendarSnapshot>(Encoding.UTF8.GetString(plaintext)); }
                 finally { Array.Clear(plaintext, 0, plaintext.Length); }
             }
             catch (IOException) { return null; }
@@ -49,7 +53,7 @@ namespace WinCalendar
             try
             {
                 Directory.CreateDirectory(directory);
-                byte[] plaintext = Encoding.UTF8.GetBytes(Json.Serialize(snapshot));
+                byte[] plaintext = Encoding.UTF8.GetBytes(Serializer().Serialize(snapshot));
                 byte[] encrypted;
                 try { encrypted = ProtectedData.Protect(plaintext, null, DataProtectionScope.CurrentUser); }
                 finally { Array.Clear(plaintext, 0, plaintext.Length); }
@@ -64,6 +68,8 @@ namespace WinCalendar
             catch (IOException) { return false; }
             catch (UnauthorizedAccessException) { return false; }
             catch (CryptographicException) { return false; }
+            catch (InvalidOperationException) { return false; }
+            catch (ArgumentException) { return false; }
         }
 
         internal void Clear()

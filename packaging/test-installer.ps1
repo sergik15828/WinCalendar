@@ -23,7 +23,7 @@ $actualStartupBefore = Read-RunValue $actualRunKey
 $applicationDir = Join-Path $testRoot 'application'
 New-Item -ItemType Directory -Path $applicationDir | Out-Null
 Run-Setup (Join-Path $root 'dist\WinDate.exe') @('--self-test', ('"' + $applicationDir + '"'))
-$applicationChecks = @(Get-Content (Join-Path $applicationDir 'self-test.txt') -Encoding UTF8 | Where-Object { $_ -like 'PASS *' }).Count
+$applicationChecks = @(Get-Content (Join-Path $applicationDir 'self-test.txt') -Encoding UTF8 | Where-Object { $_ -like 'PASS *' -and $_ -notlike 'PASS all checks*' }).Count
 Confirm ($applicationChecks -gt 0) ('Application self-test: ' + $applicationChecks + ' successful checks')
 
 # A compile-time variant redirects every shortcut and startup entry to a
@@ -50,7 +50,7 @@ try {
     Confirm ($startupLink.TargetPath -eq $installedExe -and $startupLink.Arguments -eq '--background') 'Startup shortcut launches the hidden background mode'
 } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell) }
 $run = Read-RunValue $smokeRunKey
-Confirm ($run -and $run.Contains('explorer.exe') -and $run.Contains((Join-Path $stateDir 'Startup.lnk'))) 'Startup uses the Explorer broker and the background shortcut'
+Confirm ($run -eq ('"' + $installedExe + '" --background')) 'Windows startup invokes the exact installed application in background mode'
 Confirm (Test-Path (Join-Path $installDir 'SandboxProfile\Desktop\WinCalendar.lnk')) 'Optional desktop shortcut is installed'
 Confirm ((Test-Path (Join-Path $installDir 'GETTING_STARTED.txt')) -and (Test-Path (Join-Path $installDir 'GOOGLE_SETUP.md'))) 'First-run and Google setup instructions are included'
 
@@ -60,7 +60,7 @@ Run-Setup $setup ($common + @('/TASKS=""', ('/LOG="' + (Join-Path $testRoot 'upg
 Confirm ($null -eq (Read-RunValue $smokeRunKey)) 'An upgrade can disable the app startup entry'
 Confirm ((Get-FileHash $installedExe).Hash -eq $expectedHash -and (Test-Path $marker)) 'An upgrade preserves the existing profile'
 Run-Setup $setup ($common + @('/TASKS="startup"'))
-Confirm ($null -ne (Read-RunValue $smokeRunKey)) 'Startup can be enabled again during upgrade'
+Confirm ((Read-RunValue $smokeRunKey) -eq $run) 'Upgrade restores the same background startup command'
 $uninstaller = @(Get-ChildItem $installDir -Filter 'unins*.exe')[0].FullName
 Run-Setup $uninstaller @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/LOG="' + (Join-Path $testRoot 'uninstall.log') + '"'))
 Confirm (!(Test-Path $installedExe) -and !(Test-Path (Join-Path $menuDir 'WinCalendar.lnk'))) 'Uninstall removes application files and shortcuts'

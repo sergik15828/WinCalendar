@@ -101,6 +101,7 @@ namespace WinCalendar
                 check(client.Connected && client.CacheIdentity == "fixture-account:all-calendars-reminders-v2", "Stored session restores with a separate cache namespace for all calendars");
             }
             await TestAdditionalCalendarsAsync(check, zone, directory);
+            await TestRecoveryAsync(check, zone, directory);
             using (GoogleCalendarClient expired = new GoogleCalendarClient(SessionStore(), new FixtureHandler(delegate { return Task.FromResult(Response(HttpStatusCode.BadRequest, "{\"error\":\"invalid_grant\"}")); })))
             {
                 bool rejected = false;
@@ -109,6 +110,20 @@ namespace WinCalendar
                 check(rejected && !expired.Connected, "Revoked refresh access becomes a sign-in state without a retry loop");
             }
             MemoryCredentials disconnectStore = SessionStore();
+            using (GoogleCalendarClient disabledApi = new GoogleCalendarClient(SessionStore(), new FixtureHandler(delegate(HttpRequestMessage request)
+            {
+                return Task.FromResult(request.RequestUri.AbsolutePath == "/token" ? Response(HttpStatusCode.OK, "{\"access_token\":\"fixture-access\",\"expires_in\":3600}")
+                    : Response(HttpStatusCode.Forbidden, "{\"error\":{\"details\":[{\"reason\":\"SERVICE_DISABLED\"}]}}"));
+            })))
+            {
+                bool identified = false;
+                try { await disabledApi.ListCalendarsAsync(CancellationToken.None); }
+                catch (GoogleFailure error) { identified = !error.NeedsLogin && error.Message.Contains("Google Calendar API"); }
+                check(identified && disabledApi.Connected, "Disabled Calendar API is identified without invalidating a successful Google sign-in");
+                check(GoogleCalendarClient.IsCalendarApiDisabled("{\"error\":{\"errors\":[{\"reason\":\"accessNotConfigured\"}]}}")
+                    && !GoogleCalendarClient.IsCalendarApiDisabled("{\"error\":{\"errors\":[{\"reason\":\"insufficientPermissions\"}]}}"),
+                    "Calendar API activation and missing OAuth scope errors remain distinct");
+            }
             using (GoogleCalendarClient disconnect = new GoogleCalendarClient(disconnectStore, new FixtureHandler(delegate { throw new HttpRequestException(); })))
             {
                 bool revoked = await disconnect.DisconnectAsync(CancellationToken.None);
@@ -117,7 +132,12 @@ namespace WinCalendar
             MemoryCredentials configurationStore = SessionStore();
             using (GoogleCalendarClient configured = new GoogleCalendarClient(configurationStore, new FixtureHandler(delegate { throw new HttpRequestException(); })))
             {
-                await configured.ConfigureAsync("new-fixture.apps.googleusercontent.com", "", CancellationToken.None);
+                bool missingSecret = false;
+                try { await configured.ConfigureAsync("new-fixture.apps.googleusercontent.com", "", CancellationToken.None); }
+                catch (GoogleFailure) { missingSecret = true; }
+                check(missingSecret && configured.Connected && configurationStore.Read("WinCalendar/Google/Session") != null,
+                    "Missing Desktop client secret is rejected before removing the existing account session");
+                await configured.ConfigureAsync("new-fixture.apps.googleusercontent.com", "fixture-secret", CancellationToken.None);
                 check(configured.Configured && !configured.Connected && configured.CacheIdentity == null && configurationStore.Read("WinCalendar/Google/Session") == null,
                     "Changing OAuth client removes the previous account session before reconnecting");
             }
@@ -127,6 +147,13 @@ namespace WinCalendar
             try
             {
                 DateTime first = new DateTime(2026, 10, 26);
+                using (CalendarSync failedLogin = new CalendarSync(new FixtureSource { Enabled = false }, cache))
+                {
+                    failedLogin.ReportSignInFailure("Synthetic login failure");
+                    await failedLogin.ShowAsync(first, first.AddDays(42), zone, false);
+                    check(failedLogin.Current.Connection == CalendarConnection.NeedsLogin && failedLogin.Current.Message == "Synthetic login failure" && failedLogin.Current.LoadError,
+                        "Reopening a disconnected calendar preserves the sign-in error instead of showing an unexplained empty agenda");
+                }
                 CalendarSnapshot snapshot = new CalendarSnapshot { UpdatedUtc = DateTime.UtcNow.AddHours(-1), Events = new List<CalendarEvent> { allDay } };
                 check(cache.Write("fixture-account", first, zone, snapshot), "DPAPI cache can persist a snapshot");
                 string ciphertext = Encoding.UTF8.GetString(File.ReadAllBytes(Directory.GetFiles(cachePath, "*.bin").Single()));
@@ -140,7 +167,8 @@ namespace WinCalendar
                     check(sync.Current.HasSnapshot && sync.Current.Events.Count == 1 && sync.Current.Message.Contains("Нет связи"), "Offline state keeps cached events instead of reporting an empty calendar");
                     int calls = offline.Calls;
                     await sync.ShowAsync(first, first.AddDays(42), zone, false);
-                    check(offline.Calls == calls, "Network failures back off automatic refreshes");
+                    check(offline.Calls == calls && sync.Current.LoadError && sync.Current.Message.Contains("Нет связи"),
+                        "Reopening during backoff preserves the network error and avoids another request");
                 }
                 TaskCompletionSource<List<CalendarEvent>> slow = new TaskCompletionSource<List<CalendarEvent>>(), newer = new TaskCompletionSource<List<CalendarEvent>>();
                 int requestIndex = 0;
@@ -170,6 +198,97 @@ namespace WinCalendar
             await TestSetupRecoveryAsync(check, directory);
             CaptureEvents(directory, check);
             await VerifyTooltipHoverAsync(check);
+        }
+
+        private static async Task TestRecoveryAsync(Action<bool, string> check, TimeZoneInfo zone, string directory)
+        {
+            var first = new DateTime(2026, 11, 1);
+            var end = first.AddDays(36);
+            var root = Path.Combine(directory, "recovery-" + Guid.NewGuid().ToString("N"));
+            var cache = new CalendarCache(root);
+            try
+            {
+                var events = Enumerable.Range(0, 4200).Select(i => new CalendarEvent { Id = i.ToString(), Title = new string('a', 280),
+                    CalendarId = "team", Start = "2026-11-12T10:00:00Z", End = "2026-11-12T11:00:00Z" }).ToList();
+                var snapshot = new CalendarSnapshot { UpdatedUtc = DateTime.UtcNow, Events = events };
+                check(cache.Write("large", first, zone, snapshot) && cache.Read("large", first, zone).Events.Count == events.Count,
+                    "Encrypted cache round-trips calendars larger than the default serializer limit");
+                var offline = new FixtureSource { Load = delegate { throw new HttpRequestException(); } };
+                string range = offline.CacheIdentity + ":range:" + end.ToString("yyyyMMdd");
+                snapshot.Events = events.Take(1).ToList();
+                cache.Write(range, first, zone, snapshot);
+                using (var sync = new CalendarSync(offline, cache) { RollingRange = true })
+                {
+                    await sync.ShowAsync(first.AddDays(1), end.AddDays(1), zone, false);
+                    check(sync.Current.LoadError && sync.Current.Events.Count == 1 && !sync.Current.ConfirmedFromUtc.HasValue,
+                        "Offline restart after midnight uses overlapping same-account reminder cache without confirming cancellations");
+                }
+                snapshot.Events = new List<CalendarEvent>(); cache.Write(range, first, zone, snapshot);
+                using (var sync = new CalendarSync(offline, cache))
+                {
+                    await sync.ShowAsync(first, end, zone, true);
+                    await sync.ShowAsync(first, end, zone, false);
+                    check(sync.Current.LoadError && sync.Current.HasSnapshot && sync.Current.Events.Count == 0,
+                        "A failed manual refresh of a fresh empty cache stays unverified on reopen");
+                    offline.Load = () => Task.FromResult(new List<CalendarEvent>());
+                    await sync.ShowAsync(first, end, zone, true);
+                    check(!sync.Current.LoadError && sync.Current.ConfirmedFromUtc.HasValue, "Successful refresh clears the previous error");
+                }
+
+                int team = 0, lists = 0;
+                bool broken = false, limited = false;
+                var store = SessionStore();
+                using (var client = new GoogleCalendarClient(store, new FixtureHandler(delegate(HttpRequestMessage request)
+                {
+                    string path = request.RequestUri.AbsolutePath;
+                    if (path == "/token")
+                        return Task.FromResult(Response(HttpStatusCode.OK, Json.Serialize(new { access_token = Guid.NewGuid().ToString("N") })));
+                    if (path.EndsWith("/calendarList"))
+                    {
+                        lists++;
+                        if (limited) return Task.FromResult(Response(HttpStatusCode.Forbidden, "{\"error\":{\"errors\":[{\"reason\":\"userRateLimitExceeded\"}]}}"));
+                        return Task.FromResult(Response(HttpStatusCode.OK, "{\"items\":[{\"id\":\"main\",\"primary\":true,\"accessRole\":\"owner\"},{\"id\":\"team\",\"accessRole\":\"reader\"}]}"));
+                    }
+                    if (path.Contains("/team/"))
+                    {
+                        team++;
+                        if (broken) return Task.FromResult(Response(HttpStatusCode.NotFound, "{}"));
+                    }
+                    return Task.FromResult(Response(HttpStatusCode.OK, "{\"items\":[{\"id\":\"m\",\"summary\":\"Meeting\",\"start\":{\"dateTime\":\"2026-11-12T10:00:00Z\"},\"end\":{\"dateTime\":\"2026-11-12T11:00:00Z\"}}]}"));
+                })))
+                using (var sync = new CalendarSync(client, cache))
+                {
+                    await sync.ShowAsync(first, end, zone, true);
+                    check(sync.Current.Events.Count == 2 && client.IdentityFor("main") == "fixture-account" && client.IdentityFor("other") != "fixture-account",
+                        "Only the same primary Google calendar retains the local identity");
+                    using (var restored = new GoogleCalendarClient(store, new FixtureHandler(delegate { throw new HttpRequestException(); })))
+                        check(restored.IdentityFor("main") == "fixture-account", "Primary account recognition persists after a restart");
+                    broken = true;
+                    await sync.ShowAsync(first, end, zone, true);
+                    check(sync.Current.LoadError && sync.Current.Events.Count == 2 && sync.Current.UnverifiedCalendars.SequenceEqual(new[] { "team" }),
+                        "A failed secondary calendar retains its last rows while primary events refresh");
+                    await sync.ShowAsync(first.AddDays(1), end.AddDays(1), zone, true);
+                    check(sync.Current.LoadError && sync.Current.Events.Single().CalendarId == "main",
+                        "Without a cache, a secondary 404 still shows primary meetings and a warning");
+                    int before = team;
+                    sync.DisabledCalendars = () => new[] { "team" };
+                    await sync.ShowAsync(first, end, zone, true);
+                    check(team == before && sync.Current.Events.Count == 1 && !sync.Current.LoadError, "Disabled calendars are skipped at the API");
+                    broken = false; sync.DisabledCalendars = null;
+                    await sync.ShowAsync(first, end, zone, false);
+                    check(team > before && sync.Current.Events.Count == 2, "Re-enabling a calendar invalidates an incomplete fresh cache");
+                    limited = true;
+                    await sync.ShowAsync(first, end, zone, true);
+                    int limitCalls = lists;
+                    await sync.ShowAsync(first, end, zone, true);
+                    check(lists == limitCalls && client.Connected && sync.Current.Connection == CalendarConnection.Connected && sync.Current.LoadError,
+                        "A quota 403 preserves sign-in and throttles even immediate manual retries");
+                    check(GoogleCalendarClient.IsRateLimit("{\"error\":{\"details\":[{\"reason\":\"RATE_LIMIT_EXCEEDED\"}]}}")
+                        && !GoogleCalendarClient.IsRateLimit("{\"error\":{\"errors\":[{\"reason\":\"insufficientPermissions\"}]}}"),
+                        "Quota and missing permission reasons remain distinct");
+                }
+            }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
         }
 
         private static async Task TestAdditionalCalendarsAsync(Action<bool, string> check, TimeZoneInfo zone, string directory)
@@ -243,8 +362,8 @@ namespace WinCalendar
                     popup.Editor.CancelButton.PerformClick();
                     check(!popup.EditorVisible && popup.Panel.SettingsVisible, "Editor back returns to settings without closing another window, round " + round);
                     popup.Panel.SettingsButton.PerformClick();
-                    popup.PreferencesPage.BackButton.PerformClick();
-                    check(!popup.Panel.SettingsVisible && !popup.PreferencesVisible, "Preferences Back returns to calendar, round " + round);
+                    popup.PreferencesPage.FindForm().Close();
+                    check(!popup.PreferencesVisible && popup.ViewWindow.Enabled, "Closing preferences re-enables calendar, round " + round);
                     popup.ViewWindow.Close();
                     check(!popup.Visible && !popup.ViewWindow.IsDisposed, "Closing the flyout keeps its reusable window alive, round " + round);
                 }
@@ -304,7 +423,7 @@ namespace WinCalendar
                 check(popup.Panel.EventList.Items.Count == 3 && popup.Panel.Controls.OfType<CalendarDayButton>().Count(b => b.HasEvents) == 2, "Selected day's list and calendar dots use the same events");
                 string opened = null;
                 // Test the list's action without invoking the production browser handler.
-                using (CalendarEventList list = new CalendarEventList())
+                using (CalendarEventList list = new CalendarEventList { Clock = delegate { return new DateTimeOffset(today); } })
                 {
                     list.SetEvents(events, today, TimeZoneInfo.Local, CalendarPalette.Create(false), 96);
                     list.OpenRequested += delegate(string url) { opened = url; };
@@ -439,11 +558,12 @@ namespace WinCalendar
         }
         private sealed class FixtureSource : ICalendarSource
         {
+            internal bool Enabled = true;
             internal int Calls;
             internal Func<Task<List<CalendarEvent>>> Load;
-            public bool Connected { get { return true; } }
+            public bool Connected { get { return Enabled; } }
             public string CacheIdentity { get { return "fixture-account"; } }
-            public Task<List<CalendarEvent>> LoadAsync(DateTime first, DateTime end, TimeZoneInfo zone, CancellationToken cancellation) { Calls++; return Load(); }
+            public Task<List<CalendarEvent>> LoadAsync(DateTime first, DateTime end, TimeZoneInfo zone, CancellationToken cancellation, CalendarLoad load = null) { Calls++; return Load(); }
         }
     }
 }

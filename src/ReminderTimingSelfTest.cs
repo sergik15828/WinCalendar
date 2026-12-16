@@ -33,11 +33,26 @@ namespace WinCalendar
                 CalendarEvent silent = new CalendarEvent { Id = "local-only-fixture", Start = item.Start, End = item.End, PopupReminderMinutes = new List<int>() };
                 ReminderEngine local = new ReminderEngine(root, "local", () => now, 2); local.Evaluate(new[] { silent }); now = now.AddSeconds(1); local.Evaluate(new[] { silent });
                 check(local.Active && silent.PopupReminderMinutes.Count == 0, "Explicit local timing can remind for a timed event without Google popup reminders");
+                now = CalendarEvent.Timestamp("2026-11-12T09:58:59+03:00");
+                ReminderEngine one = new ReminderEngine(root, "one", () => now, 3); one.Evaluate(new[] { item });
+                check(!one.Active, "One-minute-before mode stays silent until 60 seconds before the meeting");
+                now = now.AddSeconds(1); one.Evaluate(new[] { item });
+                check(one.Active && now == item.ReminderStart.AddMinutes(-1), "One-minute-before mode fires at start minus 60 seconds, not 60 seconds after selection");
                 check(ReminderEngine.MinutesFor(new CalendarEvent { AllDay = true, PopupReminderMinutes = new List<int> { 1440 } }, 2).SequenceEqual(new[] { 1440 }),
                     "All-day events keep their original Google reminder instead of a near-midnight meeting override");
                 PreferenceStore store = new PreferenceStore(Path.Combine(root, "preferences.bin"));
-                store.Save(new AppPreferences { ReminderTiming = 2 });
-                check(store.Load().ReminderTiming == 2, "Selected reminder timing persists across application restarts");
+                store.Save(new AppPreferences { ReminderTiming = 3 });
+                check(store.Load().ReminderTiming == 3, "One-minute-before selection persists across application restarts");
+                now = item.ReminderStart.AddMinutes(-8);
+                original.Acknowledge();
+                check(original.RepeatBefore(2), "One-time repeat scheduled");
+                original = new ReminderEngine(root, "event", () => now);
+                now = item.ReminderStart.AddMinutes(-2).AddSeconds(-1);
+                original.Evaluate(new[] { item });
+                check(!original.Active, "Repeat survives restart and waits for the selected deadline");
+                now = now.AddSeconds(1);
+                original.Evaluate(new[] { item });
+                check(original.Active && !original.CanRepeatBefore(2), "Repeat fires two minutes before the meeting");
             }
             finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
         }

@@ -76,20 +76,28 @@ namespace WinCalendar
                 check(restored.PrivateMode && restored.Volume == 42 && restored.DisabledCalendars.Contains("b")
                     && !System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(path, "preferences.bin"))).Contains("Команда"),
                     "Preferences, calendars and colors persist with current-user encryption");
-                DateTimeOffset clock = a.ReminderStart.AddMinutes(-1);
-                a.PopupReminderMinutes = new List<int> { 0 }; a.CalendarId = "a";
+                DateTimeOffset clock = a.ReminderStart.AddMinutes(-11);
+                a.PopupReminderMinutes = new List<int> { 10 }; a.CalendarId = "a";
                 ReminderEngine engine = new ReminderEngine(path, "snooze-fixture", delegate { return clock; });
-                engine.Evaluate(new[] { a }); clock = a.ReminderStart; engine.Evaluate(new[] { a }); engine.Acknowledge();
-                check(engine.CanSnooze && engine.Snooze(5) && !engine.Active, "An acknowledged reminder can be snoozed locally for five minutes");
+                engine.Evaluate(new[] { a }); clock = a.ReminderStart.AddMinutes(-10); engine.Evaluate(new[] { a }); engine.Acknowledge();
+                check(engine.CanSnooze && engine.RepeatBefore(5) && !engine.Active, "An acknowledged reminder can be snoozed locally for five minutes");
                 ReminderEngine restarted = new ReminderEngine(path, "snooze-fixture", delegate { return clock; });
                 clock = clock.AddMinutes(4); restarted.Evaluate(new CalendarEvent[0]); check(!restarted.Active, "Snooze stays silent until its deadline after restart");
                 clock = clock.AddMinutes(1); restarted.Evaluate(new CalendarEvent[0]);
-                check(restarted.Active && restarted.Snooze(10), "Persisted snooze fires at its deadline and can be deferred ten more minutes");
-                CalendarEvent incoming = Event("incoming", date.AddHours(10).AddMinutes(6), date.AddHours(11)); incoming.PopupReminderMinutes = new List<int> { 0 };
+                check(restarted.Active && !restarted.RepeatBefore(10) && restarted.RepeatBefore(2), "Persisted snooze fires at its deadline and offers two minutes instead of ten");
+                CalendarEvent incoming = Event("incoming", date.AddHours(10).AddMinutes(-4), date.AddHours(11)); incoming.PopupReminderMinutes = new List<int> { 0 };
                 clock = clock.AddMinutes(1); restarted.Evaluate(new[] { incoming });
                 check(restarted.Active, "A new reminder is not suppressed while another batch is snoozed");
-                restarted.Acknowledge(); clock = clock.AddMinutes(9); restarted.Evaluate(new CalendarEvent[0]);
+                restarted.Acknowledge(); clock = clock.AddSeconds(119); restarted.Evaluate(new CalendarEvent[0]);
+                check(!restarted.Active, "Two-minute snooze does not fire one second before its deadline");
+                clock = clock.AddSeconds(1); restarted.Evaluate(new CalendarEvent[0]);
                 check(restarted.Active, "Acknowledging another meeting does not discard an existing snooze");
+                check(restarted.RepeatBefore(1) && !restarted.Active, "An active reminder can be snoozed for one minute");
+                restarted = new ReminderEngine(path, "snooze-fixture", delegate { return clock; });
+                clock = clock.AddSeconds(59); restarted.Evaluate(new CalendarEvent[0]);
+                check(!restarted.Active, "One-minute snooze survives restart and stays silent before its deadline");
+                clock = clock.AddSeconds(1); restarted.Evaluate(new CalendarEvent[0]);
+                check(restarted.Active, "One-minute snooze fires exactly at its deadline after restart");
                 restarted.RemoveDisabled(new[] { "a" }); check(!restarted.Active, "Disabling a calendar removes its pending reminder and snooze");
                 RangeSource ranges = new RangeSource();
                 using (CalendarSync sync = new CalendarSync(ranges, new CalendarCache(Path.Combine(path, "ranges"))))
@@ -171,7 +179,7 @@ namespace WinCalendar
                 popup.ShowAt(new Point(400, 500), Screen.PrimaryScreen.WorkingArea);
                 AppPreferences options = Options(); popup.Panel.SetPreferences(options);
                 popup.Panel.SetData(new CalendarViewData { Connection = CalendarConnection.Connected, HasSnapshot = true, Events = events, Message = "Календари Google" });
-                popup.Panel.SetUpcoming(events, true);
+                popup.Panel.SetUpcoming(events);
                 popup.Panel.WeekButton.PerformClick(); check(popup.Panel.EventList.Items.Count == 3, "Week agenda includes the next day's meeting");
                 popup.Panel.WeekButton.PerformClick(); check(popup.Panel.EventList.Items.Count == 2, "Day mode restores only the selected day's meetings");
                 options.DisabledCalendars.Add("b"); popup.Panel.SetPreferences(options);
@@ -188,7 +196,7 @@ namespace WinCalendar
                     popup.Panel.SetDpi(dpi); popup.ViewWindow.ClientSize = popup.Panel.NaturalSize; popup.Panel.ApplyTheme(dark); Application.DoEvents();
                     Save(popup.Panel, directory, "features-agenda-" + (dark ? "dark" : "light") + "-" + dpi + ".png");
                     popup.OpenPreferences(); popup.PreferencesPage.BeginEdit(options); popup.PreferencesPage.SetDpi(dpi, dark);
-                    popup.ViewWindow.ClientSize = popup.PreferencesPage.NaturalSize;
+                    popup.PreferencesPage.FindForm().ClientSize = popup.PreferencesPage.NaturalSize;
                     for (int page = 0; page < 3; page++)
                     {
                         popup.PreferencesPage.ShowPage(page); popup.PreferencesPage.SetDpi(dpi, dark);
@@ -223,7 +231,7 @@ namespace WinCalendar
             internal int Calls;
             public bool Connected { get { return true; } }
             public string CacheIdentity { get { return "feature-range-fixture"; } }
-            public Task<List<CalendarEvent>> LoadAsync(DateTime first, DateTime end, TimeZoneInfo zone, System.Threading.CancellationToken cancellation)
+            public Task<List<CalendarEvent>> LoadAsync(DateTime first, DateTime end, TimeZoneInfo zone, System.Threading.CancellationToken cancellation, CalendarLoad load = null)
             { Calls++; return Task.FromResult(new List<CalendarEvent>()); }
         }
         [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();

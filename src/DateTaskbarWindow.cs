@@ -53,7 +53,7 @@ namespace WinCalendar
             calendar = new CalendarPopup(now, Program.OpenGoogleCalendar, integrateWithShell);
             calendar.ExitRequested += delegate { Close(); };
             calendar.PreferencesChanged += delegate { RefreshDate(true); RefreshHostPresence(); if (weatherDate != null) { weatherDate.Configure(calendar.Preferences); weatherDate.RefreshPlacement(); } };
-            if (integrateWithShell) { weatherDate = new WeatherDateWindow(now, ToggleCalendar, calendar.ShowWeather, calendar.UpdateWeather); weatherDate.Configure(calendar.Preferences); }
+            if (integrateWithShell) { weatherDate = new WeatherDateWindow(now, ToggleCalendar, calendar.ShowWeather, calendar.UpdateWeather); weatherDate.PlacementChanged += RefreshHostPresence; weatherDate.Configure(calendar.Preferences); }
             calendar.ViewWindow.Activated += delegate { if (weatherDate != null) weatherDate.KeepAboveTaskbar(); };
             calendar.ViewWindow.VisibleChanged += delegate
             { if (weatherDate != null && weatherDate.IsHandleCreated && !weatherDate.IsDisposed) weatherDate.BeginInvoke(new Action(weatherDate.KeepAboveTaskbar)); };
@@ -160,6 +160,7 @@ namespace WinCalendar
                 else if (command == Program.MenuCommand && integrateWithShell) ShowMenu();
                 else if (command == Program.GoogleSetupCommand && integrateWithShell) calendar.ConfigureGoogle();
                 else if (command == Program.GoogleConnectCommand && integrateWithShell) calendar.ConnectGoogle();
+                else if (command == Program.ConnectionStatusCommand && integrateWithShell) calendar.WriteConnectionStatus();
                 else if (command == Program.PreviewReminderCommand && integrateWithShell) calendar.PreviewReminder();
                 else if (command == Program.PreferencesCommand && integrateWithShell) calendar.OpenPreferences();
                 else if (command == Program.OpenCalendarCommand && integrateWithShell) ToggleCalendar();
@@ -178,9 +179,9 @@ namespace WinCalendar
         }
 
         internal void StartBackgroundServices() { if (integrateWithShell) calendar.StartBackgroundServices(); }
-        internal static bool HostButtonNeeded(bool widgetEnabled, bool pinned) { return !widgetEnabled && !pinned; }
+        internal static bool HostButtonNeeded(bool widgetEnabled, bool pinned, bool unavailable = false) { return (!widgetEnabled || unavailable) && !pinned; }
         private void RefreshHostPresence()
-        { if (integrateWithShell) ShowInTaskbar = HostButtonNeeded(WeatherDateWindow.IsEnabled, ShellIntegration.HasPinnedShortcut()); }
+        { if (integrateWithShell) ShowInTaskbar = HostButtonNeeded(WeatherDateWindow.IsEnabled, ShellIntegration.HasPinnedShortcut(), weatherDate != null && weatherDate.PlacementUnavailable); }
 
         internal void ToggleCalendar()
         {
@@ -207,7 +208,7 @@ namespace WinCalendar
         private void DispatchRefresh()
         {
             if (IsHandleCreated && !IsDisposed)
-                BeginInvoke(new Action(delegate { RefreshDate(false); ScheduleNextCheck(); }));
+                BeginInvoke(new Action(delegate { RefreshDate(false); ScheduleNextCheck(); if (weatherDate != null) weatherDate.RefreshPlacement(); }));
         }
         private void OnTimeChanged(object sender, EventArgs args) { DispatchRefresh(); }
         private void OnPowerChanged(object sender, PowerModeChangedEventArgs args)

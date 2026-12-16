@@ -51,9 +51,10 @@ namespace WinCalendar
                 {
                     string name = button.Current.Name;
                     if (!IsOwnButtonName(name)) continue;
-                    if (button.Current.IsOffscreen) return Rectangle.Empty;
+                    if (button.Current.IsOffscreen) continue;
                     System.Windows.Rect bounds = button.Current.BoundingRectangle;
-                    return bounds.IsEmpty ? Rectangle.Empty : Rectangle.FromLTRB((int)bounds.Left, (int)bounds.Top, (int)bounds.Right, (int)bounds.Bottom);
+                    if (bounds.IsEmpty || bounds.Width < 1 || bounds.Height < 1) continue;
+                    return Rectangle.FromLTRB((int)bounds.Left, (int)bounds.Top, (int)bounds.Right, (int)bounds.Bottom);
                 }
             }
             catch (Exception) { return Rectangle.Empty; }
@@ -62,10 +63,15 @@ namespace WinCalendar
         }
 
         // Windows adds localized text such as "pinned" around the app name.
-        // Match the complete product name inside that accessible description.
+        // Accept only our date title or a shell button label, never an arbitrary document title.
         internal static bool IsOwnButtonName(string name)
         {
-            return name != null && Regex.IsMatch(name, @"(?<![\p{L}\p{N}_])(?:WinCalendar|WinDate)(?![\p{L}\p{N}_])",
+            if (String.IsNullOrWhiteSpace(name)) return false;
+            const string product = @"(?:WinCalendar|WinDate)";
+            const string date = @"\p{L}+,?\s+\d{1,2}\s+\p{L}+(?:\s+\d{4})?\s+—\s+";
+            const string shell = @"(?:приложение\s+)?";
+            const string status = @"(?:[\s,.:–—-]+(?:pinned(?: to taskbar)?|закреплен[оа]?|закреплён[оа]?|running|\d+\s+(?:running windows?|окн[ао]?))\.?)*";
+            return Regex.IsMatch(name.Trim(), "^(?:" + date + "|" + shell + ")" + product + status + "$",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         }
 

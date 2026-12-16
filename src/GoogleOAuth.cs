@@ -33,10 +33,10 @@ namespace WinCalendar
 
         private static string Base64Url(byte[] bytes) { return Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_'); }
 
-        internal static string AuthorizationUrl(string id, string redirect, string state, string verifier)
+        internal static string AuthorizationUrl(string id, string redirect, string state, string verifier, string scopes = null)
         {
             Dictionary<string, string> fields = new Dictionary<string, string> { { "client_id", id }, { "redirect_uri", redirect },
-                { "response_type", "code" }, { "scope", GoogleCalendarClient.AuthorizationScopes }, { "state", state },
+                { "response_type", "code" }, { "scope", scopes ?? GoogleCalendarClient.AuthorizationScopes }, { "state", state },
                 { "code_challenge", Challenge(verifier) }, { "code_challenge_method", "S256" },
                 { "access_type", "offline" }, { "prompt", "consent select_account" } };
             StringBuilder url = new StringBuilder("https://accounts.google.com/o/oauth2/v2/auth?");
@@ -44,7 +44,7 @@ namespace WinCalendar
             return url.ToString().TrimEnd('&');
         }
 
-        internal static async Task<OAuthCode> AuthorizeAsync(string id, CancellationToken cancellation, Action<string> launchBrowser = null)
+        internal static async Task<OAuthCode> AuthorizeAsync(string id, CancellationToken cancellation, Action<string> launchBrowser = null, string scopes = null)
         {
             string state = RandomValue(), verifier = RandomValue();
             TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
@@ -52,7 +52,7 @@ namespace WinCalendar
             string redirect = "http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port + "/oauth2/callback";
             try
             {
-                string url = AuthorizationUrl(id, redirect, state, verifier);
+                string url = AuthorizationUrl(id, redirect, state, verifier, scopes);
                 if (launchBrowser == null) Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
                 else launchBrowser(url);
                 using (CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation))

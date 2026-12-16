@@ -55,14 +55,18 @@ namespace WinCalendar
                 TestIcons(directory);
                 TestDateOnlyHost(directory);
                 TestCalendar(directory);
+                TestLayoutCorrection();
                 await GoogleSelfTest.RunAsync(directory, Check);
+                await MeetingDismissSelfTest.RunAsync(directory, Check);
                 await FeaturesSelfTest.RunAsync(directory, Check);
                 AgendaInteractionSelfTest.Run(directory, Check);
                 RemainingMeetingsSelfTest.Run(directory, Check);
                 WeatherPrototypeSelfTest.Run(directory, Check);
                 await ReminderSelfTest.RunAsync(directory, Check);
                 ReminderTimingSelfTest.Run(directory, Check);
+                ReleaseSelfTest.Run(directory, Check);
                 await WidgetUsabilitySelfTest.RunAsync(directory, Check);
+                await FlyoutRevealSelfTest.RunAsync(directory, Check);
                 UnifiedPreferencesSelfTest.Run(directory, Check);
                 await WeatherSelfTest.RunAsync(directory, Check);
                 Results.Add("PASS all checks; popup uses a tool window, background startup stays hidden.");
@@ -73,6 +77,24 @@ namespace WinCalendar
             }
             File.WriteAllLines(Path.Combine(directory, "self-test.txt"), Results, new UTF8Encoding(false));
             return code;
+        }
+
+        private static void TestLayoutCorrection()
+        {
+            string original, corrected, gap;
+            Check(LayoutCorrection.TryPreviousWord("rfr Ltkf&  ", out original, out corrected, out gap)
+                && original == "Ltkf&" && corrected == "Дела?" && gap == "  ",
+                "Layout correction converts the word at the caret, preserving the space after it");
+            Check(LayoutCorrection.TryPreviousWord("rfr ", out original, out corrected, out gap)
+                && original == "rfr" && corrected == "как" && gap == " ",
+                "Layout correction can continue to the previous word");
+            Check(LayoutCorrection.TryPreviousWord("Руддщ!", out original, out corrected, out gap)
+                && corrected == "Hello!" && gap.Length == 0,
+                "Layout correction also converts from Russian to English");
+            Check(!LayoutCorrection.TryPreviousWord("testТест", out original, out corrected, out gap)
+                && !LayoutCorrection.TryPreviousWord("123", out original, out corrected, out gap)
+                && !LayoutCorrection.TryPreviousWord("rfr\r\n", out original, out corrected, out gap),
+                "Layout correction stops at mixed words, numbers, and empty lines");
         }
 
         private static void TestIcons(string directory)

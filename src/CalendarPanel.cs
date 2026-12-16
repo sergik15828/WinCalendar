@@ -27,12 +27,15 @@ namespace WinCalendar
         private readonly CheckBox startupCheck;
         private readonly Button configureButton, previewButton, exitButton;
         private readonly Label reminderInfo;
-        private readonly Button optionsButton, weekButton, snooze5, snooze10;
+        private readonly Button optionsButton, weekButton, snooze5, snooze2, snooze1;
         private readonly CalendarSymbolButton calendarLink;
-        private readonly Label nextMeeting;
+        private readonly Label nextMeeting, snoozeLabel;
         private AppPreferences preferences = new AppPreferences();
         private bool weekly;
         private List<CalendarEvent> upcomingEvents;
+        private CalendarEvent repeatTarget;
+        private DateTime confirmedUntil;
+        private DateTimeOffset repeatAt;
         private DateTimeOffset? nextEnd;
         private readonly List<Control> calendarControls;
         private bool settingsVisible;
@@ -60,8 +63,10 @@ namespace WinCalendar
         internal event Action<bool> StartupRequested;
         internal event Action<string> EventRequested;
         internal event Action<string> MeetRequested;
+        internal event Action<CalendarEvent> RemoveMeetingRequested;
         internal event EventHandler OptionsRequested;
-        internal event Action<int> SnoozeRequested;
+        internal Func<CalendarEvent, int, bool> ReminderTimingRequested;
+        internal Func<int, bool> CanRepeatBefore;
         internal bool Weekly { get { return weekly; } }
         internal Button WeekButton { get { return weekButton; } }
         internal Button CalendarLinkButton { get { return calendarLink; } }
@@ -133,21 +138,25 @@ namespace WinCalendar
             selectedDate = LabelAt(new Rectangle(360, 48, 216, 24), smallFont);
             weekButton = FooterButton(UiText.Get("Неделя"), new Rectangle(580, 46, 92, 28), 6); weekButton.Font = smallFont;
             weekButton.Click += delegate { weekly = !weekly; weekButton.Text = weekly ? UiText.Get("День") : UiText.Get("Неделя"); RenderEvents(); if (RangeChanged != null) RangeChanged(this, EventArgs.Empty); };
-            eventsList = new CalendarEventList { Bounds = new Rectangle(360, 86, 312, 278), Font = bodyFont, TabIndex = 5 };
+            eventsList = new CalendarEventList { Bounds = new Rectangle(354, 86, 318, 278), Font = bodyFont, TabIndex = 5 };
             eventsList.OpenRequested += delegate(string url) { if (EventRequested != null) EventRequested(url); };
             eventsList.MeetRequested += delegate(string url) { if (MeetRequested != null) MeetRequested(url); };
+            eventsList.RemoveRequested += delegate(CalendarEvent item) { if (RemoveMeetingRequested != null) RemoveMeetingRequested(item); };
             Controls.Add(eventsList);
-            emptyEvents = LabelAt(eventsList.Bounds, bodyFont);
+            emptyEvents = LabelAt(new Rectangle(360, 86, 312, 278), bodyFont);
             todayButton = FooterButton(UiText.Get("Сегодня"), new Rectangle(184, 68, 72, 28), 1);
             todayButton.Font = smallFont;
             todayButton.AccessibleName = UiText.Get("Перейти к сегодняшней дате");
             todayButton.Click += delegate { State.GoToToday(); RenderState(false); };
             nextMeeting = LabelAt(new Rectangle(24, 328, 296, 18), smallFont); nextMeeting.AutoEllipsis = true; nextMeeting.Text = UiText.Get("Ближайшая встреча появится после загрузки");
-            snooze5 = FooterButton(UiText.Get("Отложить на 5 мин"), new Rectangle(16, 348, 144, 26), 7); snooze5.Font = smallFont;
-            snooze10 = FooterButton(UiText.Get("Отложить на 10 мин"), new Rectangle(184, 348, 144, 26), 8); snooze10.Font = smallFont;
-            snooze5.Click += delegate { if (SnoozeRequested != null) SnoozeRequested(5); };
-            snooze10.Click += delegate { if (SnoozeRequested != null) SnoozeRequested(10); };
-            snooze5.Visible = snooze10.Visible = false;
+            snoozeLabel = LabelAt(new Rectangle(16, 348, 96, 26), smallFont); snoozeLabel.Text = UiText.Get("Напомнить за:"); snoozeLabel.TextAlign = ContentAlignment.MiddleLeft;
+            snooze5 = FooterButton("5" + UiText.Get(" мин"), new Rectangle(112, 348, 68, 26), 7); snooze5.Font = smallFont; snooze5.AccessibleName = UiText.Get("За 5 минут");
+            snooze2 = FooterButton("2" + UiText.Get(" мин"), new Rectangle(186, 348, 68, 26), 8); snooze2.Font = smallFont; snooze2.AccessibleName = UiText.Get("За 2 минуты");
+            snooze1 = FooterButton("1" + UiText.Get(" мин"), new Rectangle(260, 348, 68, 26), 9); snooze1.Font = smallFont; snooze1.AccessibleName = UiText.Get("За 1 минуту");
+            snooze5.Click += delegate { ScheduleRepeat(5); };
+            snooze2.Click += delegate { ScheduleRepeat(2); };
+            snooze1.Click += delegate { ScheduleRepeat(1); };
+            snoozeLabel.Visible = snooze5.Visible = snooze2.Visible = snooze1.Visible = false;
             calendarControls = Controls.Cast<Control>().Where(c => c != heading && c != weekday && c != settingsButton && c != closeButton).ToList();
             settingsPage = new Panel { Bounds = new Rectangle(16, 70, 656, 294), Visible = false };
             Controls.Add(settingsPage);
@@ -247,7 +256,7 @@ namespace WinCalendar
             foreach (Control control in calendarControls) control.Visible = !show;
             settingsPage.Visible = show;
             settingsButton.IsClose = false;
-            settingsButton.AccessibleName = show ? UiText.Get("Вернуться к календарю") : UiText.Get("Настройки");
+            settingsButton.AccessibleName = UiText.Get("Настройки");
             RenderState(false);
             if (show && SettingsOpened != null) SettingsOpened(this, EventArgs.Empty);
         }
@@ -255,10 +264,18 @@ namespace WinCalendar
         internal void SetStartup(bool enabled) { startupCheck.Checked = enabled; }
         internal void SetPreferences(AppPreferences value)
         { preferences = value; eventsList.Preferences = value; RenderState(false); if (upcomingEvents != null) RenderUpcoming(); }
-        private bool canSnooze;
-        internal void SetUpcoming(IEnumerable<CalendarEvent> events, bool available)
+        private void ScheduleRepeat(int minutes)
         {
-            upcomingEvents = events.ToList(); canSnooze = available; RenderUpcoming();
+            CalendarEvent item = repeatTarget;
+            if (item == null || ReminderTimingRequested == null || !ReminderTimingRequested(item, minutes)) return;
+            repeatAt = item.ReminderStart.ToLocalTime().AddMinutes(-minutes);
+            confirmedUntil = DateTime.UtcNow.AddSeconds(3);
+            RenderUpcoming();
+        }
+        internal void SetUpcoming(IEnumerable<CalendarEvent> events, CalendarEvent target = null)
+        {
+            repeatTarget = target;
+            upcomingEvents = events.ToList(); RenderUpcoming();
             RefreshAgendaTime();
         }
         internal void RefreshAgendaTime()
@@ -267,9 +284,13 @@ namespace WinCalendar
         {
             CalendarEvent nextEvent = MeetingTools.Next(upcomingEvents.Where(preferences.Includes), DateTimeOffset.Now);
             string text = MeetingTools.NextLabel(nextEvent, DateTimeOffset.Now, preferences.PrivateMode);
+            if (repeatTarget != null)
+                text = repeatTarget.ReminderStart.ToLocalTime().ToString("HH:mm") + " · " + (preferences.PrivateMode ? UiText.Get("Занято") : repeatTarget.Title);
+            if (DateTime.UtcNow < confirmedUntil)
+                text = (UiText.English ? "Reminder set for " : "Напомню в ") + repeatAt.ToString("HH:mm");
             if (preferences.Calendars.Count > 0 && preferences.Calendars.All(c => preferences.DisabledCalendars.Contains(c.Id))) text = UiText.Get("Календари скрыты");
             if (nextMeeting.Text != text) { nextMeeting.Text = text; nextMeeting.AccessibleName = text; }
-            snooze5.Visible = snooze10.Visible = !settingsVisible && canSnooze;
+            RenderReminderTiming();
         }
 
         private Button FooterButton(string text, Rectangle bounds, int tabIndex)
@@ -295,7 +316,7 @@ namespace WinCalendar
             weekday.ForeColor = palette.Secondary;
             selectedDate.ForeColor = palette.Secondary;
             nextMeeting.ForeColor = palette.Secondary;
-            weekButton.ForeColor = snooze5.ForeColor = snooze10.ForeColor = palette.Accent;
+            weekButton.ForeColor = snooze5.ForeColor = snooze2.ForeColor = snooze1.ForeColor = palette.Accent;
             calendarLink.Palette = palette;
             emptyEvents.ForeColor = syncStatus.ForeColor = updatedStatus.ForeColor = reminderInfo.ForeColor = palette.Secondary;
             startupCheck.ForeColor = palette.Ink;
@@ -318,7 +339,7 @@ namespace WinCalendar
             heading.Width = weekday.Width = Pixels(payday.Visible ? 194 : 272);
             payday.UpdateValue(State.Today, preferences, palette ?? CalendarPalette.Create(null));
             reminderInfo.Text = preferences.ReminderTiming == 0 ? UiText.Get("Напоминания — как в событии Google.\nИконка подпрыгивает до нажатия на дату.")
-                : UiText.Get("Локальное напоминание за ") + (preferences.ReminderTiming == 1 ? 5 : 2) + UiText.Get(" мин до встречи.\nИконка подпрыгивает до нажатия на дату.");
+                : UiText.Get("Локальное напоминание за ") + (preferences.ReminderTiming == 1 ? 5 : preferences.ReminderTiming == 2 ? 2 : 1) + UiText.Get(" мин до встречи.\nИконка подпрыгивает до нажатия на дату.");
             DateTimeOffset now = eventsList.Clock();
             nextEnd = viewData.Events.Where(e => preferences.Includes(e) && e.ReminderEnd > now).Select(e => (DateTimeOffset?)e.ReminderEnd).Min();
             heading.Text = settingsVisible ? UiText.Get("Подключение") : State.Today.ToString("d MMMM", DateText.Culture);
@@ -375,7 +396,7 @@ namespace WinCalendar
                 emptyEvents.Text = UiText.Get("На сегодня митов больше нет, приятного вечера");
             if (day.Length == 0 && !viewData.LoadError && !viewData.Loading && viewData.Connection == CalendarConnection.Connected && preferences.Calendars.Count > 0
                 && preferences.Calendars.All(c => preferences.DisabledCalendars.Contains(c.Id))) emptyEvents.Text = UiText.Get("Календари скрыты.\nВыберите их в настройках.");
-            snooze5.Visible = snooze10.Visible = !settingsVisible && canSnooze;
+            RenderReminderTiming();
             syncStatus.Text = viewData.Message;
             updatedStatus.Text = viewData.UpdatedUtc.HasValue ? UiText.Get("Данные: ") + viewData.UpdatedUtc.Value.ToLocalTime().ToString("d MMM HH:mm", DateText.Culture) : "";
             bool connected = viewData.Connection == CalendarConnection.Connected, busy = viewData.Connection == CalendarConnection.Busy;
@@ -385,6 +406,14 @@ namespace WinCalendar
             connectButton.ForeColor = connected ? palette.Ink : palette.Accent;
             refreshButton.Enabled = connected && !viewData.Loading;
             disconnectButton.Enabled = connected || viewData.Connection == CalendarConnection.NeedsLogin;
+        }
+
+        private void RenderReminderTiming()
+        {
+            bool available = repeatTarget != null && DateTime.UtcNow >= confirmedUntil && CanRepeatBefore != null && CanRepeatBefore(1);
+            snoozeLabel.Visible = snooze5.Visible = snooze2.Visible = snooze1.Visible = !settingsVisible && available;
+            snooze5.Enabled = available && CanRepeatBefore(5);
+            snooze2.Enabled = available && CanRepeatBefore(2);
         }
 
         internal void FocusSelectedDay()

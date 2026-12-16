@@ -13,7 +13,7 @@ namespace WinCalendar
         private readonly GoogleCalendarClient source;
         private readonly CalendarSync sync;
         private readonly CalendarCache cache;
-        private readonly System.Windows.Forms.Timer tick, refresh;
+        private readonly System.Windows.Forms.Timer tick, refresh, previewTimer;
         private readonly ReminderOverlay overlay;
         private readonly string stateDirectory;
         private readonly CancellationToken lifetime;
@@ -37,13 +37,14 @@ namespace WinCalendar
             string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinCalendar");
             stateDirectory = Path.Combine(root, "ReminderState");
             cache = new CalendarCache(Path.Combine(root, "ReminderCache"));
-            sync = new CalendarSync(source, cache);
+            sync = new CalendarSync(source, cache) { RollingRange = true, DisabledCalendars = delegate { return preferences.DisabledCalendars; } };
             sync.Changed += delegate(CalendarViewData data)
             {
                 if (!data.HasSnapshot || suspended || disposed) return;
                 events = data.Events; hasSnapshot = true;
                 if (engine != null && source.Connected)
                 {
+                    engine.Reconcile(data);
                     DateTime after = lastSnapshotBoundary ?? engine.LastCheckUtc;
                     engine.Evaluate(events.Where(preferences.Includes), after);
                     lastSnapshotBoundary = data.UpdatedUtc.HasValue && data.UpdatedUtc.Value > after ? data.UpdatedUtc : after;
@@ -51,6 +52,8 @@ namespace WinCalendar
                 Evaluate();
             };
             overlay = new ReminderOverlay { Preferences = preferences };
+            previewTimer = new System.Windows.Forms.Timer { Interval = 3500 };
+            previewTimer.Tick += delegate { EndDraftPreview(); };
             tick = new System.Windows.Forms.Timer { Interval = 1000 };
             refresh = new System.Windows.Forms.Timer { Interval = 120000 };
             tick.Tick += delegate { Evaluate(); };
@@ -98,13 +101,18 @@ namespace WinCalendar
             identity = account; events.Clear(); hasSnapshot = false; lastSnapshotBoundary = null;
             engine = new ReminderEngine(stateDirectory, account, delegate { return DateTimeOffset.Now; }, preferences.ReminderTiming);
             engine.RemoveDisabled(preferences.DisabledCalendars);
+            engine.RemoveDismissed(preferences.DismissedMeetings);
         }
 
         private void Evaluate()
         {
             if (disposed) return;
             if (preferences.ShowNextTooltip || overlay.Active) WarmAnchor();
-            if (!suspended && source.Connected && engine != null && hasSnapshot) engine.Evaluate(events.Where(preferences.Includes));
+            if (!suspended && source.Connected && engine != null)
+            {
+                if (hasSnapshot) engine.Evaluate(events.Where(preferences.Includes));
+                else engine.CheckOfflineRepeats();
+            }
             overlay.SetActive(preview || (!suspended && source.Connected && engine != null && engine.Active));
             CalendarEvent next = MeetingTools.Next(events.Where(preferences.Includes), DateTimeOffset.Now);
             nextTip.UpdateTip(preferences.ShowNextTooltip && next != null && !suspended && source.Connected
@@ -118,11 +126,24 @@ namespace WinCalendar
             preferences = value; overlay.Preferences = value; TaskbarAnchor.ReminderStrength = value.PulseStrength; nextTip.Hide();
             if (engine != null) engine.SetTiming(value.ReminderTiming);
             if (engine != null) engine.RemoveDisabled(value.DisabledCalendars);
+            if (engine != null) engine.RemoveDismissed(value.DismissedMeetings);
             Evaluate();
         }
-        internal bool Snooze(int minutes)
+        internal bool CanRepeatBefore(int minutes) { return CanSnooze && engine.CanRepeatBefore(minutes); }
+
+        internal CalendarEvent RepeatTarget
         {
-            if (engine == null || !engine.Snooze(minutes)) return false;
+            get
+            {
+                if (!CanRepeatBefore(1)) return null;
+                string key = engine.RepeatTarget;
+                return events.FirstOrDefault(e => e.DismissalKey == key && preferences.Includes(e));
+            }
+        }
+
+        internal bool RepeatBefore(CalendarEvent item, int minutes)
+        {
+            if (!CanSnooze || item == null || engine.RepeatTarget != item.DismissalKey || !engine.RepeatBefore(minutes)) return false;
             preview = false; Evaluate(); return true;
         }
 
@@ -133,6 +154,22 @@ namespace WinCalendar
             if (engine != null) engine.Acknowledge(); overlay.SetActive(false); nextTip.UpdateTip(null, false);
             if (UpcomingChanged != null) UpcomingChanged();
         }
+        internal void PreviewDraft(AppPreferences draft)
+        {
+            if (disposed) return;
+            previewTimer.Stop(); overlay.Preferences = draft;
+            TaskbarAnchor.ReminderStrength = draft.PulseStrength;
+            preview = true; overlay.SetActive(true); previewTimer.Start();
+        }
+
+        internal void EndDraftPreview()
+        {
+            if (!previewTimer.Enabled) return;
+            previewTimer.Stop(); preview = false;
+            overlay.Preferences = preferences; TaskbarAnchor.ReminderStrength = preferences.PulseStrength;
+            Evaluate();
+        }
+
         internal void Preview() { preview = true; overlay.SetActive(true); }
         internal void Pause() { suspended = true; reloadAfterCurrent = false; sync.Cancel(); overlay.SetActive(false); }
 
@@ -153,7 +190,7 @@ namespace WinCalendar
         public void Dispose()
         {
             if (disposed) return;
-            disposed = true; tick.Dispose(); refresh.Dispose(); sync.Dispose(); overlay.Dispose(); nextTip.Dispose();
+            disposed = true; tick.Dispose(); refresh.Dispose(); previewTimer.Dispose(); sync.Dispose(); overlay.Dispose(); nextTip.Dispose();
         }
     }
 }

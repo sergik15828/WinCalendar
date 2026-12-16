@@ -18,6 +18,7 @@ namespace WinCalendar
         private int hovered = -1;
         internal event Action<string> OpenRequested;
         internal event Action<string> MeetRequested;
+        internal event Action<CalendarEvent> RemoveRequested;
         internal AppPreferences Preferences = new AppPreferences();
         internal bool Weekly;
         internal Func<DateTimeOffset> Clock = delegate { return DateTimeOffset.Now; };
@@ -38,18 +39,19 @@ namespace WinCalendar
                 tooltipDelay.Stop();
                 if (hovered < 0 || !Visible || HitCard(pointer) != hovered) return;
                 tooltipVisible = true;
-                tooltip.Show(Items[hovered].ToString(), this, pointer.X + Pixels(16), pointer.Y + Pixels(24), 8000);
+                tooltip.Show(HitRemove(GetItemRectangle(hovered), pointer) ? UiText.Get("Убрать встречу") : Items[hovered].ToString(), this, pointer.X + Pixels(16), pointer.Y + Pixels(24), 8000);
             };
         }
 
         private Rectangle CardBounds(Rectangle row)
-        { return new Rectangle(row.X + 1, row.Y + Pixels(3), row.Width - 3, row.Height - Pixels(8)); }
+        { return new Rectangle(row.X + Pixels(6) + 1, row.Y + Pixels(3), row.Width - Pixels(6) - 3, row.Height - Pixels(8)); }
 
         internal int HitCard(Point point)
         {
             if (!ClientRectangle.Contains(point)) return -1;
             int index = IndexFromPoint(point);
             if (index < 0) return -1;
+            if (!IsPast((EventRow)Items[index]) && HitRemove(GetItemRectangle(index), point)) return index;
             using (GraphicsPath path = Rounded(CardBounds(GetItemRectangle(index)), Pixels(8)))
                 return path.IsVisible(point) ? index : -1;
         }
@@ -68,10 +70,11 @@ namespace WinCalendar
         protected override void OnMouseMove(MouseEventArgs args)
         {
             int index = HitCard(args.Location);
-            Cursor = index >= 0 && !IsPast((EventRow)Items[index]) && (CalendarPage.SafeGoogleLink(((EventRow)Items[index]).Event.Url) != null
+            Cursor = index >= 0 && !IsPast((EventRow)Items[index]) && (HitRemove(GetItemRectangle(index), args.Location) || CalendarPage.SafeGoogleLink(((EventRow)Items[index]).Event.Url) != null
                 || (CalendarPage.SafeMeetLink(((EventRow)Items[index]).Event.MeetUrl) != null && MeetBounds(GetItemRectangle(index)).Contains(args.Location))) ? Cursors.Hand : Cursors.Default;
+            bool changedAction = hovered == index && index >= 0 && HitRemove(GetItemRectangle(index), pointer) != HitRemove(GetItemRectangle(index), args.Location);
             pointer = args.Location;
-            if (hovered != index)
+            if (hovered != index || changedAction)
             {
                 tooltipDelay.Stop(); HideTooltip();
                 int previous = hovered; hovered = index;
@@ -87,7 +90,8 @@ namespace WinCalendar
             if (args.Button == MouseButtons.Left && index >= 0)
             {
                 EventRow row = (EventRow)Items[index];
-                if (MeetBounds(GetItemRectangle(index)).Contains(args.Location) && CalendarPage.SafeMeetLink(row.Event.MeetUrl) != null) OpenMeet(index);
+                if (HitRemove(GetItemRectangle(index), args.Location)) RequestRemove(index);
+                else if (MeetBounds(GetItemRectangle(index)).Contains(args.Location) && CalendarPage.SafeMeetLink(row.Event.MeetUrl) != null) OpenMeet(index);
                 else Open(index);
             }
             base.OnMouseClick(args);
@@ -178,7 +182,11 @@ namespace WinCalendar
             bool unchanged = contentKey == key && dpi == scaleDpi;
             palette = colors; dpi = scaleDpi;
             BackColor = palette.Surface; ForeColor = palette.Ink;
-            if (unchanged) { Invalidate(); return; }
+            if (unchanged && Items.Count == rows.Length)
+            {
+                for (int i = 0; i < rows.Length; i++) ((EventRow)Items[i]).Event = rows[i].Event;
+                RefreshTimeState(); Invalidate(); return;
+            }
             int selected = SelectedIndex, top = Items.Count == 0 ? 0 : TopIndex;
             string selectedKey = selected >= 0 ? ((EventRow)Items[selected]).Identity : null;
             string topKey = Items.Count > 0 ? ((EventRow)Items[top]).Identity : null;
@@ -251,15 +259,28 @@ namespace WinCalendar
             using (Pen border = new Pen(past ? Mix(palette.Rule, palette.Surface, 0.35) : palette.Rule)) { args.Graphics.FillPath(fill, path); args.Graphics.DrawPath(border, path); }
             bool meet = !past && CalendarPage.SafeMeetLink(row.Event.MeetUrl) != null;
             Rectangle time = new Rectangle(card.X + Pixels(12), card.Y + Pixels(7), card.Width - Pixels(meet ? 128 : 24), Pixels(18));
-            Rectangle title = new Rectangle(time.X, card.Y + Pixels(27), card.Width - Pixels(24), Pixels(34));
-            Rectangle source = new Rectangle(time.X + Pixels(10), card.Y + Pixels(64), card.Width - Pixels(row.Conflict ? 138 : 34), Pixels(16));
+            Rectangle title = new Rectangle(card.X + Pixels(12), card.Y + Pixels(27), card.Width - Pixels(24), Pixels(34));
+            Rectangle source = new Rectangle(title.X + Pixels(10), card.Y + Pixels(64), card.Width - Pixels(row.Conflict ? 138 : 34), Pixels(16));
             TextRenderer.DrawText(args.Graphics, row.Time, detailFont ?? Font, time, accent, TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter);
             TextRenderer.DrawText(args.Graphics, row.Title, titleFont ?? Font, title, row.Event.Url == null ? secondary : ink,
                 TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.WordBreak);
             TextRenderer.DrawText(args.Graphics, row.Source, detailFont ?? Font, source, secondary,
                 TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
             using (Brush dot = new SolidBrush(SystemInformation.HighContrast ? palette.Ink : Mix(Preferences.ColorFor(row.Event, palette.Accent), palette.Surface, past ? 0.30 : 1)))
-                args.Graphics.FillEllipse(dot, time.X, source.Y + Pixels(5), Pixels(5), Pixels(5));
+                args.Graphics.FillEllipse(dot, title.X, source.Y + Pixels(5), Pixels(5), Pixels(5));
+            if (!past)
+            {
+                Rectangle remove = RemoveBounds(args.Bounds);
+                bool over = args.Index == hovered && HitRemove(GetItemRectangle(args.Index), pointer);
+                using (Brush fill = new SolidBrush(over ? palette.Hover : palette.EventSurface)) args.Graphics.FillEllipse(fill, remove);
+                using (Pen outline = new Pen(over ? palette.Accent : palette.Rule, Math.Max(1f, dpi / 96f))) args.Graphics.DrawEllipse(outline, remove);
+                using (Pen stroke = new Pen(over ? palette.Accent : palette.Secondary, Math.Max(1f, dpi / 96f)))
+                {
+                    int inset = Pixels(4);
+                    args.Graphics.DrawLine(stroke, remove.Left + inset, remove.Top + inset, remove.Right - inset, remove.Bottom - inset);
+                    args.Graphics.DrawLine(stroke, remove.Right - inset, remove.Top + inset, remove.Left + inset, remove.Bottom - inset);
+                }
+            }
             if (row.Conflict) TextRenderer.DrawText(args.Graphics, UiText.Get("Пересечение"), detailFont ?? Font,
                 new Rectangle(card.Right - Pixels(112), source.Top, Pixels(100), source.Height), accent, TextFormatFlags.Right | TextFormatFlags.SingleLine);
             if (meet)
@@ -275,6 +296,15 @@ namespace WinCalendar
 
         private Rectangle MeetBounds(Rectangle row)
         { Rectangle card = CardBounds(row); return new Rectangle(card.Right - Pixels(108), card.Top + Pixels(5), Pixels(96), Pixels(24)); }
+        internal Rectangle RemoveBounds(Rectangle row)
+        { Rectangle card = CardBounds(row); return new Rectangle(card.Left - Pixels(6), card.Top - Pixels(3), Pixels(12), Pixels(12)); }
+        internal bool HitRemove(Rectangle row, Point point)
+        {
+            Rectangle circle = RemoveBounds(row);
+            double radius = circle.Width / 2.0;
+            double x = point.X - circle.Left - radius, y = point.Y - circle.Top - radius;
+            return x * x + y * y <= radius * radius;
+        }
 
         private static Color Mix(Color foreground, Color background, double opacity)
         { return Color.FromArgb((int)(foreground.R * opacity + background.R * (1 - opacity)), (int)(foreground.G * opacity + background.G * (1 - opacity)), (int)(foreground.B * opacity + background.B * (1 - opacity))); }
@@ -288,6 +318,7 @@ namespace WinCalendar
 
         protected override void OnKeyDown(KeyEventArgs args)
         {
+            if (args.KeyCode == Keys.Delete && SelectedIndex >= 0) { RequestRemove(SelectedIndex); args.Handled = args.SuppressKeyPress = true; }
             if (args.KeyCode == Keys.Enter && SelectedIndex >= 0) { if (args.Alt) OpenMeet(SelectedIndex); else Open(SelectedIndex); args.Handled = args.SuppressKeyPress = true; }
             base.OnKeyDown(args);
         }
@@ -305,6 +336,12 @@ namespace WinCalendar
             if (url != null && MeetRequested != null) MeetRequested(url);
         }
         private bool IsPast(EventRow row) { return row.Event.ReminderEnd <= Clock(); }
+        internal void RequestRemove(int index)
+        {
+            if (index < 0 || index >= Items.Count || IsPast((EventRow)Items[index])) return;
+            ClearHover();
+            if (RemoveRequested != null) RemoveRequested(((EventRow)Items[index]).Event);
+        }
 
         protected override void Dispose(bool disposing)
         {
@@ -317,7 +354,7 @@ namespace WinCalendar
             internal string Time, Source, Title;
             internal bool Conflict, Past;
             internal string Identity { get { return Event.CalendarId + "\u001f" + Event.Id + "\u001f" + Event.Start; } }
-            public override string ToString() { return Time + ", " + Title + ", " + Source + (Past ? UiText.Get(", Завершено") : "") + (Conflict ? UiText.Get(", Пересечение") : "") + (!Past && CalendarPage.SafeMeetLink(Event.MeetUrl) != null ? UiText.Get(", Войти в Meet: Alt+Enter") : ""); }
+            public override string ToString() { return Time + ", " + Title + ", " + Source + (Past ? UiText.Get(", Завершено") : UiText.Get(", Убрать встречу: Delete")) + (Conflict ? UiText.Get(", Пересечение") : "") + (!Past && CalendarPage.SafeMeetLink(Event.MeetUrl) != null ? UiText.Get(", Войти в Meet: Alt+Enter") : ""); }
         }
         [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wparam, IntPtr lparam);
     }
